@@ -1,0 +1,1026 @@
+{
+  "id": "a632a096-602b-4376-a3b9-17984161b76e",
+  "revision": 0,
+  "last_node_id": 18,
+  "last_link_id": 22,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        330,
+        450
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            3
+          ],
+          "slot_index": 1
+        }
+      ],
+      "title": "01   角色参考  /  只决定外观",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "Atelier_character.png",
+        "image"
+      ],
+      "color": "#1c3943",
+      "bgcolor": "#285360"
+    },
+    {
+      "id": 2,
+      "type": "LoadImage",
+      "pos": [
+        0,
+        536
+      ],
+      "size": [
+        330,
+        445
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            14
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "title": "02   黑底 OpenPose  /  提供关节",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "Atelier_pose.png",
+        "image"
+      ],
+      "color": "#1c3943",
+      "bgcolor": "#285360"
+    },
+    {
+      "id": 3,
+      "type": "EmptyImage",
+      "pos": [
+        410,
+        0
+      ],
+      "size": [
+        295,
+        165
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "中性灰底 · 仅供模型参考",
+      "properties": {
+        "Node name for S&R": "EmptyImage"
+      },
+      "widgets_values": [
+        64,
+        64,
+        1,
+        14277081
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 4,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        410,
+        230
+      ],
+      "size": [
+        295,
+        160
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 1
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 2
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            4
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "透明区域铺灰 · 保留原图分辨率",
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        0,
+        0,
+        true
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 5,
+      "type": "CheckpointLoaderSimple",
+      "pos": [
+        795,
+        0
+      ],
+      "size": [
+        330,
+        117
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            5
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            9,
+            10
+          ],
+          "slot_index": 1
+        },
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            15,
+            21
+          ],
+          "slot_index": 2
+        }
+      ],
+      "title": "SDXL  /  可替换为 NoobAI XL",
+      "properties": {
+        "Node name for S&R": "CheckpointLoaderSimple"
+      },
+      "widgets_values": [
+        "fabricatedXL_v70.safetensors"
+      ],
+      "color": "#303049",
+      "bgcolor": "#42405c"
+    },
+    {
+      "id": 6,
+      "type": "ImageResizeKJv2",
+      "pos": [
+        410,
+        525
+      ],
+      "size": [
+        300,
+        305
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            8
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "links": [],
+          "slot_index": 1
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": [],
+          "slot_index": 2
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 3
+        }
+      ],
+      "title": "等比补边 · 避免截掉头发或鞋",
+      "properties": {
+        "Node name for S&R": "ImageResizeKJv2"
+      },
+      "widgets_values": [
+        768,
+        768,
+        "lanczos",
+        "pad",
+        "217, 217, 217",
+        "center",
+        8,
+        "cpu"
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 7,
+      "type": "IPAdapterUnifiedLoader",
+      "pos": [
+        795,
+        195
+      ],
+      "size": [
+        330,
+        130
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 5
+        },
+        {
+          "name": "ipadapter",
+          "type": "IPADAPTER",
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            6
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "ipadapter",
+          "type": "IPADAPTER",
+          "links": [
+            7
+          ],
+          "slot_index": 1
+        }
+      ],
+      "title": "PLUS  /  SDXL ViT-H",
+      "properties": {
+        "Node name for S&R": "IPAdapterUnifiedLoader"
+      },
+      "widgets_values": [
+        "PLUS (high strength)"
+      ],
+      "color": "#303049",
+      "bgcolor": "#42405c"
+    },
+    {
+      "id": 8,
+      "type": "IPAdapter",
+      "pos": [
+        1220,
+        0
+      ],
+      "size": [
+        340,
+        250
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 6
+        },
+        {
+          "name": "ipadapter",
+          "type": "IPADAPTER",
+          "link": 7
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 8
+        },
+        {
+          "name": "attn_mask",
+          "type": "MASK",
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            16
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "外观参考 · 太像原姿势时降权重",
+      "properties": {
+        "Node name for S&R": "IPAdapter"
+      },
+      "widgets_values": [
+        0.55,
+        0,
+        0.82,
+        "standard"
+      ],
+      "color": "#303049",
+      "bgcolor": "#42405c"
+    },
+    {
+      "id": 9,
+      "type": "CLIPTextEncode",
+      "pos": [
+        795,
+        395
+      ],
+      "size": [
+        340,
+        214
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            11
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "03   角色特征与姿势",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "high quality, 1girl, solo, adult woman, long pastel lavender hair, mauve eyes, black hair ornaments, gold brooch, full body, standing, one hand raised in a wave, other hand on hip, empty hands, looking at viewer, white long coat draped over shoulders, black necktie, dark skirt, dark pantyhose, black heels, simple light gray background, anime illustration, fine lineart, soft cool shadows"
+      ],
+      "color": "#183b34",
+      "bgcolor": "#21564c"
+    },
+    {
+      "id": 10,
+      "type": "CLIPTextEncode",
+      "pos": [
+        795,
+        680
+      ],
+      "size": [
+        340,
+        151
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            12
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "排除多余肢体与道具",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration, extra limbs, extra fingers, duplicate person, cropped feet, text, clipboard"
+      ],
+      "color": "#442c36",
+      "bgcolor": "#5a3645"
+    },
+    {
+      "id": 11,
+      "type": "ControlNetLoader",
+      "pos": [
+        795,
+        928
+      ],
+      "size": [
+        340,
+        91
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CONTROL_NET",
+          "type": "CONTROL_NET",
+          "links": [
+            13
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "NoobAI OpenPose · SDXL",
+      "properties": {
+        "Node name for S&R": "ControlNetLoader"
+      },
+      "widgets_values": [
+        "openpose_pre.safetensors"
+      ],
+      "color": "#303049",
+      "bgcolor": "#42405c"
+    },
+    {
+      "id": 12,
+      "type": "ControlNetApplyAdvanced",
+      "pos": [
+        1220,
+        431
+      ],
+      "size": [
+        340,
+        246
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 11
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 12
+        },
+        {
+          "name": "control_net",
+          "type": "CONTROL_NET",
+          "link": 13
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 14
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            17
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "links": [
+            18
+          ],
+          "slot_index": 1
+        }
+      ],
+      "title": "姿势优先 · 后期释放细节",
+      "properties": {
+        "Node name for S&R": "ControlNetApplyAdvanced"
+      },
+      "widgets_values": [
+        0.9,
+        0,
+        0.84
+      ],
+      "color": "#303049",
+      "bgcolor": "#42405c"
+    },
+    {
+      "id": 13,
+      "type": "EmptyLatentImage",
+      "pos": [
+        1220,
+        813
+      ],
+      "size": [
+        340,
+        140
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            19
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "4 通道 · 与姿势同宽高比",
+      "properties": {
+        "Node name for S&R": "EmptyLatentImage"
+      },
+      "widgets_values": [
+        832,
+        1216,
+        1
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 14,
+      "type": "KSampler",
+      "pos": [
+        1720,
+        90
+      ],
+      "size": [
+        325,
+        310
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 16
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 17
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 18
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 19
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            20
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "04   从空白潜空间重建新动作",
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        381219,
+        "fixed",
+        28,
+        5,
+        "dpmpp_2m",
+        "karras",
+        1
+      ],
+      "color": "#183b34",
+      "bgcolor": "#21564c"
+    },
+    {
+      "id": 15,
+      "type": "VAEDecode",
+      "pos": [
+        1720,
+        520
+      ],
+      "size": [
+        325,
+        83
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 20
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 21
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            22
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "解码新姿势",
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": [],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 16,
+      "type": "SaveImage",
+      "pos": [
+        2150,
+        90
+      ],
+      "size": [
+        390,
+        570
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 22
+        }
+      ],
+      "outputs": [],
+      "title": "新姿势 · RGB 需重新抠图",
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "Character_Atelier/04_openpose"
+      ],
+      "color": "#183b34",
+      "bgcolor": "#21564c"
+    },
+    {
+      "id": 17,
+      "type": "Note",
+      "pos": [
+        0,
+        1070
+      ],
+      "size": [
+        705,
+        180
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "使用前请对照 README 补齐依赖",
+      "properties": {},
+      "widgets_values": [
+        "安装 ComfyUI_IPAdapter_plus、SDXL PLUS、CLIP ViT-H 和 openpose_pre。\n\n用「控制图.html」导出黑底骨架，或自行在 DWPose 中提取。普通照片不能直接接到当前的 02。图像参考会带回部分原姿势，有冲突先将 0.55 降到 0.4。"
+      ],
+      "color": "#44372b",
+      "bgcolor": "#5c4937"
+    },
+    {
+      "id": 18,
+      "type": "Note",
+      "pos": [
+        1715,
+        751
+      ],
+      "size": [
+        440,
+        160
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "为什么重新生成整张图",
+      "properties": {},
+      "widgets_values": [
+        "大幅换姿势会改变轮廓、衣褶、头发与遮挡。请先确认四肢与面部，再重新抠图，最后用 01 补徽章、纽扣等小部件。\n画幅变化后不能复用旧 Alpha 或旧蒙版。"
+      ],
+      "color": "#44372b",
+      "bgcolor": "#5c4937"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      4,
+      0,
+      "IMAGE"
+    ],
+    [
+      2,
+      3,
+      0,
+      4,
+      1,
+      "IMAGE"
+    ],
+    [
+      3,
+      1,
+      1,
+      4,
+      2,
+      "MASK"
+    ],
+    [
+      4,
+      4,
+      0,
+      6,
+      0,
+      "IMAGE"
+    ],
+    [
+      5,
+      5,
+      0,
+      7,
+      0,
+      "MODEL"
+    ],
+    [
+      6,
+      7,
+      0,
+      8,
+      0,
+      "MODEL"
+    ],
+    [
+      7,
+      7,
+      1,
+      8,
+      1,
+      "IPADAPTER"
+    ],
+    [
+      8,
+      6,
+      0,
+      8,
+      2,
+      "IMAGE"
+    ],
+    [
+      9,
+      5,
+      1,
+      9,
+      0,
+      "CLIP"
+    ],
+    [
+      10,
+      5,
+      1,
+      10,
+      0,
+      "CLIP"
+    ],
+    [
+      11,
+      9,
+      0,
+      12,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      12,
+      10,
+      0,
+      12,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      13,
+      11,
+      0,
+      12,
+      2,
+      "CONTROL_NET"
+    ],
+    [
+      14,
+      2,
+      0,
+      12,
+      3,
+      "IMAGE"
+    ],
+    [
+      15,
+      5,
+      2,
+      12,
+      4,
+      "VAE"
+    ],
+    [
+      16,
+      8,
+      0,
+      14,
+      0,
+      "MODEL"
+    ],
+    [
+      17,
+      12,
+      0,
+      14,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      18,
+      12,
+      1,
+      14,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      19,
+      13,
+      0,
+      14,
+      3,
+      "LATENT"
+    ],
+    [
+      20,
+      14,
+      0,
+      15,
+      0,
+      "LATENT"
+    ],
+    [
+      21,
+      5,
+      2,
+      15,
+      1,
+      "VAE"
+    ],
+    [
+      22,
+      15,
+      0,
+      16,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.62,
+      "offset": [
+        85,
+        95
+      ]
+    }
+  },
+  "version": 0.4
+}

@@ -1,0 +1,1056 @@
+{
+  "id": "9e996581-1b29-418b-b1d5-7c28ba6554ba",
+  "revision": 0,
+  "last_node_id": 22,
+  "last_link_id": 23,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        305,
+        335
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            16
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            20
+          ],
+          "slot_index": 1
+        }
+      ],
+      "title": "01 · 原始立绘",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "Atelier_character.png",
+        "image"
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 2,
+      "type": "LoadImage",
+      "pos": [
+        0,
+        410
+      ],
+      "size": [
+        305,
+        335
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            4
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "title": "02 · 红绳草图",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "Atelier_WrapGuide.png",
+        "image"
+      ],
+      "color": "#432936",
+      "bgcolor": "#67354a"
+    },
+    {
+      "id": 3,
+      "type": "LoadImageMask",
+      "pos": [
+        0,
+        820
+      ],
+      "size": [
+        305,
+        325
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            7
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "03 · 采样范围",
+      "properties": {
+        "Node name for S&R": "LoadImageMask"
+      },
+      "widgets_values": [
+        "Atelier_WrapNoise.png",
+        "red",
+        "image"
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 4,
+      "type": "LoadImage",
+      "pos": [
+        2070,
+        635
+      ],
+      "size": [
+        324,
+        366
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            18
+          ],
+          "slot_index": 1
+        }
+      ],
+      "title": "04 · 右键编辑保留哪些绳段",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "Atelier_WrapBrush.png",
+        "image"
+      ],
+      "color": "#163e36",
+      "bgcolor": "#23584b"
+    },
+    {
+      "id": 5,
+      "type": "CheckpointLoaderSimple",
+      "pos": [
+        390,
+        0
+      ],
+      "size": [
+        350,
+        108
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            2,
+            3
+          ],
+          "slot_index": 1
+        },
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            5,
+            13
+          ],
+          "slot_index": 2
+        }
+      ],
+      "title": "切换 SDXL 模型",
+      "properties": {
+        "Node name for S&R": "CheckpointLoaderSimple"
+      },
+      "widgets_values": [
+        "waiIllustriousSDXL_v170.safetensors"
+      ],
+      "color": "#493452",
+      "bgcolor": "#644a70"
+    },
+    {
+      "id": 8,
+      "type": "DifferentialDiffusion",
+      "pos": [
+        820,
+        0
+      ],
+      "size": [
+        325,
+        75
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            8
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "渐进重绘",
+      "properties": {
+        "Node name for S&R": "DifferentialDiffusion"
+      },
+      "widgets_values": [
+        1
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 9,
+      "type": "CLIPTextEncode",
+      "pos": [
+        820,
+        170
+      ],
+      "size": [
+        376,
+        221
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            9
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "正向 · 红绳、双臂与绳结",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "masterpiece, best quality, amazing quality, anime illustration, adult woman, a red twisted silk rope, several continuous tight coils of crimson braided rope wrapping around both upper arms and torso just below the bust over a white blouse, a single intricate rope knot at the front with two loose hanging ends, overlapping strands, white shirt sleeves, black skirt, subtle contact shadows, soft highlights, precise line art, detailed clean lineart, subtle cel shading, soft studio light"
+      ],
+      "color": "#163e36",
+      "bgcolor": "#23584b"
+    },
+    {
+      "id": 10,
+      "type": "CLIPTextEncode",
+      "pos": [
+        820,
+        470
+      ],
+      "size": [
+        376,
+        151
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            10
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "负向 · 避免多余饰物",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "blood, injury, cuts, scars, exposed nipples, text, watermark, extra hands, extra limbs, ribbon bow, plastic tubing, metal chains, necklace, blurry, low quality, photorealistic"
+      ],
+      "color": "#432936",
+      "bgcolor": "#67354a"
+    },
+    {
+      "id": 11,
+      "type": "VAEEncode",
+      "pos": [
+        420,
+        635
+      ],
+      "size": [
+        275,
+        80
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "pixels",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            6
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "编码红绳草图",
+      "properties": {
+        "Node name for S&R": "VAEEncode"
+      },
+      "widgets_values": [],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 12,
+      "type": "SetLatentNoiseMask",
+      "pos": [
+        820,
+        825
+      ],
+      "size": [
+        305,
+        80
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 6
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            11
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "限制采样区域",
+      "properties": {
+        "Node name for S&R": "SetLatentNoiseMask"
+      },
+      "widgets_values": [],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 13,
+      "type": "KSampler",
+      "pos": [
+        1280,
+        175
+      ],
+      "size": [
+        315,
+        291
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 8
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 9
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 10
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            12
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "05 · 固定种子对比模型",
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        38762,
+        "fixed",
+        25,
+        5.5,
+        "euler_ancestral",
+        "normal",
+        0.34
+      ],
+      "color": "#493452",
+      "bgcolor": "#644a70"
+    },
+    {
+      "id": 14,
+      "type": "VAEDecode",
+      "pos": [
+        1310,
+        615
+      ],
+      "size": [
+        260,
+        82
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 12
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            14
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "解码",
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": [],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 15,
+      "type": "ImageScale",
+      "pos": [
+        1680,
+        175
+      ],
+      "size": [
+        304,
+        154
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            15,
+            17
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "还原局部尺寸",
+      "properties": {
+        "Node name for S&R": "ImageScale"
+      },
+      "widgets_values": [
+        "lanczos",
+        616,
+        504,
+        "disabled"
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 16,
+      "type": "PreviewImage",
+      "pos": [
+        1660,
+        444
+      ],
+      "size": [
+        340,
+        352
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 15
+        }
+      ],
+      "outputs": [],
+      "title": "局部预览",
+      "properties": {
+        "Node name for S&R": "PreviewImage"
+      },
+      "widgets_values": [],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 17,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        2070,
+        172
+      ],
+      "size": [
+        324,
+        160
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 16
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 17
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 18
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            19
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "只在 04 的选区内合成",
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        877,
+        464,
+        false
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 21,
+      "type": "SolidMask",
+      "pos": [
+        2480,
+        678
+      ],
+      "size": [
+        285,
+        136
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            21
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "修正 8 位保存时的向下取整",
+      "properties": {
+        "Node name for S&R": "SolidMask"
+      },
+      "widgets_values": [
+        0.001,
+        1673,
+        2047
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 22,
+      "type": "MaskComposite",
+      "pos": [
+        2480,
+        382
+      ],
+      "size": [
+        285,
+        168
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "MASK",
+          "link": 20
+        },
+        {
+          "name": "source",
+          "type": "MASK",
+          "link": 21
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            22
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "透明通道 · 保留半透明细节",
+      "properties": {
+        "Node name for S&R": "MaskComposite"
+      },
+      "widgets_values": [
+        0,
+        0,
+        "subtract"
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 18,
+      "type": "JoinImageWithAlpha",
+      "pos": [
+        2490,
+        170
+      ],
+      "size": [
+        270,
+        78
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 19
+        },
+        {
+          "name": "alpha",
+          "type": "MASK",
+          "link": 22
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            23
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "恢复透明背景",
+      "properties": {
+        "Node name for S&R": "JoinImageWithAlpha"
+      },
+      "widgets_values": [],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 19,
+      "type": "SaveImage",
+      "pos": [
+        2850,
+        165
+      ],
+      "size": [
+        384,
+        534
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 23
+        }
+      ],
+      "outputs": [],
+      "title": "06 · 输出透明立绘",
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "Character_Atelier/06_Wrap_SDXL"
+      ],
+      "color": "#163e36",
+      "bgcolor": "#23584b"
+    },
+    {
+      "id": 20,
+      "type": "Note",
+      "pos": [
+        1240,
+        855
+      ],
+      "size": [
+        710,
+        215
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "本图专用 · 双臂与胸下的红绳",
+      "properties": {
+        "Node name for S&R": "Note"
+      },
+      "widgets_values": [
+        "直接点运行即可出图。左上紫色节点可切换 WAI、NoobAI、Pony 或 FabricatedXL。换到 Pony 时，建议同步使用model_comparison 目录参数中的正向提示。\n\n只留部分绳段时，右键绿色 04，在遮罩编辑器里擦掉不想要的绳段，再保存。02 是草图，03 限制扩散区域，04 只管最终回贴。\n\n要画新的绳路、改变位置或换原图，双击便携版根目录的「打开立绘修图室.bat」，选择「自己修改 → 绳索笔」。此画布的裁切坐标只适合原始示例立绘。"
+      ],
+      "color": "#432936",
+      "bgcolor": "#67354a"
+    }
+  ],
+  "links": [
+    [
+      1,
+      5,
+      0,
+      8,
+      0,
+      "MODEL"
+    ],
+    [
+      2,
+      5,
+      1,
+      9,
+      0,
+      "CLIP"
+    ],
+    [
+      3,
+      5,
+      1,
+      10,
+      0,
+      "CLIP"
+    ],
+    [
+      4,
+      2,
+      0,
+      11,
+      0,
+      "IMAGE"
+    ],
+    [
+      5,
+      5,
+      2,
+      11,
+      1,
+      "VAE"
+    ],
+    [
+      6,
+      11,
+      0,
+      12,
+      0,
+      "LATENT"
+    ],
+    [
+      7,
+      3,
+      0,
+      12,
+      1,
+      "MASK"
+    ],
+    [
+      8,
+      8,
+      0,
+      13,
+      0,
+      "MODEL"
+    ],
+    [
+      9,
+      9,
+      0,
+      13,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      10,
+      10,
+      0,
+      13,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      11,
+      12,
+      0,
+      13,
+      3,
+      "LATENT"
+    ],
+    [
+      12,
+      13,
+      0,
+      14,
+      0,
+      "LATENT"
+    ],
+    [
+      13,
+      5,
+      2,
+      14,
+      1,
+      "VAE"
+    ],
+    [
+      14,
+      14,
+      0,
+      15,
+      0,
+      "IMAGE"
+    ],
+    [
+      15,
+      15,
+      0,
+      16,
+      0,
+      "IMAGE"
+    ],
+    [
+      16,
+      1,
+      0,
+      17,
+      0,
+      "IMAGE"
+    ],
+    [
+      17,
+      15,
+      0,
+      17,
+      1,
+      "IMAGE"
+    ],
+    [
+      18,
+      4,
+      1,
+      17,
+      2,
+      "MASK"
+    ],
+    [
+      19,
+      17,
+      0,
+      18,
+      0,
+      "IMAGE"
+    ],
+    [
+      20,
+      1,
+      1,
+      22,
+      0,
+      "MASK"
+    ],
+    [
+      21,
+      21,
+      0,
+      22,
+      1,
+      "MASK"
+    ],
+    [
+      22,
+      22,
+      0,
+      18,
+      1,
+      "MASK"
+    ],
+    [
+      23,
+      18,
+      0,
+      19,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.38,
+      "offset": [
+        100,
+        120
+      ]
+    }
+  },
+  "version": 0.4
+}

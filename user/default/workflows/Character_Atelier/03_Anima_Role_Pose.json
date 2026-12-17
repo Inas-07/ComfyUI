@@ -1,0 +1,803 @@
+{
+  "id": "c4987af5-2890-4e7c-a790-53dbc5f8f731",
+  "revision": 0,
+  "last_node_id": 16,
+  "last_link_id": 16,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        330,
+        450
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            3
+          ],
+          "slot_index": 1
+        }
+      ],
+      "title": "01   角色参考  /  只决定外观",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "Atelier_character.png",
+        "image"
+      ],
+      "color": "#1c3943",
+      "bgcolor": "#285360"
+    },
+    {
+      "id": 2,
+      "type": "LoadImage",
+      "pos": [
+        0,
+        536
+      ],
+      "size": [
+        330,
+        445
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            7
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "title": "02   白底人物线稿  /  提供姿势",
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "Atelier_line.png",
+        "image"
+      ],
+      "color": "#1c3943",
+      "bgcolor": "#285360"
+    },
+    {
+      "id": 3,
+      "type": "EmptyImage",
+      "pos": [
+        410,
+        0
+      ],
+      "size": [
+        295,
+        165
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "中性灰底 · 仅供模型参考",
+      "properties": {
+        "Node name for S&R": "EmptyImage"
+      },
+      "widgets_values": [
+        64,
+        64,
+        1,
+        14277081
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 4,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        410,
+        230
+      ],
+      "size": [
+        295,
+        160
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 1
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 2
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            6
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "透明区域铺灰 · 保留原图分辨率",
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        0,
+        0,
+        true
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 5,
+      "type": "UNETLoader",
+      "pos": [
+        795,
+        0
+      ],
+      "size": [
+        335,
+        105
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            4
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "Anima Base v1.0",
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "anima-base-v1.0.safetensors",
+        "default"
+      ],
+      "color": "#303049",
+      "bgcolor": "#42405c"
+    },
+    {
+      "id": 6,
+      "type": "CLIPLoader",
+      "pos": [
+        795,
+        186
+      ],
+      "size": [
+        335,
+        138
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            8,
+            9
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "Anima 文本编码器",
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "qwen_3_06b_base.safetensors",
+        "stable_diffusion",
+        "default"
+      ],
+      "color": "#303049",
+      "bgcolor": "#42405c"
+    },
+    {
+      "id": 7,
+      "type": "VAELoader",
+      "pos": [
+        795,
+        413
+      ],
+      "size": [
+        335,
+        90
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            5,
+            15
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "Qwen Image VAE",
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "qwen_image_vae.safetensors"
+      ],
+      "color": "#303049",
+      "bgcolor": "#42405c"
+    },
+    {
+      "id": 8,
+      "type": "AnimaRoleRefKVApply",
+      "pos": [
+        1220,
+        0
+      ],
+      "size": [
+        385,
+        298
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 4
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 5
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 6
+        },
+        {
+          "name": "pose_image",
+          "type": "IMAGE",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            10
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "角色 + 姿势  /  需要 3.1.0 节点",
+      "properties": {
+        "Node name for S&R": "AnimaRoleRefKVApply"
+      },
+      "widgets_values": [
+        "anima-role-ref-kv-v3.1.safetensors",
+        "cond only",
+        0.5625,
+        "auto",
+        1,
+        "native"
+      ],
+      "color": "#303049",
+      "bgcolor": "#42405c"
+    },
+    {
+      "id": 9,
+      "type": "CLIPTextEncode",
+      "pos": [
+        1220,
+        375
+      ],
+      "size": [
+        385,
+        205
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 8
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            11
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "03   服饰与动作 · 和线稿一致",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "highres, safe, 1girl, solo, full body, standing, one hand raised in a wave, other hand on hip, empty hands, looking at viewer, white long coat draped over shoulders, black necktie, dark skirt, dark pantyhose, black heels, simple light gray background, anime illustration, fine lineart, soft cool shadows"
+      ],
+      "color": "#183b34",
+      "bgcolor": "#21564c"
+    },
+    {
+      "id": 10,
+      "type": "CLIPTextEncode",
+      "pos": [
+        1220,
+        665
+      ],
+      "size": [
+        385,
+        150
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            12
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "排除多余人物和道具",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration, extra limbs, extra fingers, duplicate person, cropped feet, text, clipboard"
+      ],
+      "color": "#442c36",
+      "bgcolor": "#5a3645"
+    },
+    {
+      "id": 11,
+      "type": "EmptySD3LatentImage",
+      "pos": [
+        1220,
+        910
+      ],
+      "size": [
+        340,
+        139
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            13
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "16 通道 · 与姿势同宽高比",
+      "properties": {
+        "Node name for S&R": "EmptySD3LatentImage"
+      },
+      "widgets_values": [
+        832,
+        1216,
+        1
+      ],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 12,
+      "type": "KSampler",
+      "pos": [
+        1720,
+        90
+      ],
+      "size": [
+        325,
+        310
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 10
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 11
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 12
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            14
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "04   从空白潜空间重建新动作",
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        381219,
+        "fixed",
+        28,
+        4,
+        "euler",
+        "simple",
+        1
+      ],
+      "color": "#183b34",
+      "bgcolor": "#21564c"
+    },
+    {
+      "id": 13,
+      "type": "VAEDecode",
+      "pos": [
+        1720,
+        520
+      ],
+      "size": [
+        325,
+        83
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 14
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            16
+          ],
+          "slot_index": 0
+        }
+      ],
+      "title": "解码新姿势",
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": [],
+      "color": "#252d38",
+      "bgcolor": "#343f50"
+    },
+    {
+      "id": 14,
+      "type": "SaveImage",
+      "pos": [
+        2150,
+        90
+      ],
+      "size": [
+        390,
+        570
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 16
+        }
+      ],
+      "outputs": [],
+      "title": "新姿势 · RGB 需重新抠图",
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "Character_Atelier/03_anima"
+      ],
+      "color": "#183b34",
+      "bgcolor": "#21564c"
+    },
+    {
+      "id": 15,
+      "type": "Note",
+      "pos": [
+        0,
+        1070
+      ],
+      "size": [
+        705,
+        180
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "使用前请对照 README 补齐依赖",
+      "properties": {},
+      "widgets_values": [
+        "安装作者的 3.1.0 节点及 v3.1 的 Comfy 权重。基模要放入 diffusion_models。\n\n用「控制图.html」导出白底线稿，也可使用另一张单人插图。请同步修改正面提示词中的动作，画幅保持 832 × 1216。"
+      ],
+      "color": "#44372b",
+      "bgcolor": "#5c4937"
+    },
+    {
+      "id": 16,
+      "type": "Note",
+      "pos": [
+        1715,
+        751
+      ],
+      "size": [
+        440,
+        160
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "为什么重新生成整张图",
+      "properties": {},
+      "widgets_values": [
+        "大幅换姿势会改变轮廓、衣褶、头发与遮挡。请先确认四肢与面部，再重新抠图，最后用 01 补徽章、纽扣等小部件。\n画幅变化后不能复用旧 Alpha 或旧蒙版。"
+      ],
+      "color": "#44372b",
+      "bgcolor": "#5c4937"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      4,
+      0,
+      "IMAGE"
+    ],
+    [
+      2,
+      3,
+      0,
+      4,
+      1,
+      "IMAGE"
+    ],
+    [
+      3,
+      1,
+      1,
+      4,
+      2,
+      "MASK"
+    ],
+    [
+      4,
+      5,
+      0,
+      8,
+      0,
+      "MODEL"
+    ],
+    [
+      5,
+      7,
+      0,
+      8,
+      1,
+      "VAE"
+    ],
+    [
+      6,
+      4,
+      0,
+      8,
+      2,
+      "IMAGE"
+    ],
+    [
+      7,
+      2,
+      0,
+      8,
+      3,
+      "IMAGE"
+    ],
+    [
+      8,
+      6,
+      0,
+      9,
+      0,
+      "CLIP"
+    ],
+    [
+      9,
+      6,
+      0,
+      10,
+      0,
+      "CLIP"
+    ],
+    [
+      10,
+      8,
+      0,
+      12,
+      0,
+      "MODEL"
+    ],
+    [
+      11,
+      9,
+      0,
+      12,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      12,
+      10,
+      0,
+      12,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      13,
+      11,
+      0,
+      12,
+      3,
+      "LATENT"
+    ],
+    [
+      14,
+      12,
+      0,
+      13,
+      0,
+      "LATENT"
+    ],
+    [
+      15,
+      7,
+      0,
+      13,
+      1,
+      "VAE"
+    ],
+    [
+      16,
+      13,
+      0,
+      14,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.62,
+      "offset": [
+        85,
+        95
+      ]
+    }
+  },
+  "version": 0.4
+}
