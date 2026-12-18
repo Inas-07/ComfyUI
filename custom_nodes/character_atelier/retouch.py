@@ -255,7 +255,7 @@ def run_qwen(payload):
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as p:
         try:
             request = json.dumps(payload)
-            for _ in range(200):
+            for _ in range(480 if vision else 200):
                 if not vision:
                     mm.throw_exception_if_processing_interrupted()
                 try:

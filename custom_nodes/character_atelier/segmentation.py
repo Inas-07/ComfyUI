@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 from pathlib import Path
 
 from aiohttp import web
@@ -124,29 +125,73 @@ async def select_region(request):
         return web.Response(status=500, text="分割失败，请重新框选或使用手动画笔。")
 
 
-def describe(png, focus, tags):
+CAPTION_LIMITS = {
+    # default, min, max
+    "edge": (768, 384, 1536),
+    "visual": (640, 256, 2048),
+    "words": (60, 10, 300),
+    "tokens": (180, 32, 896),
+    "temperature": (0.1, 0, 1.5),
+    "top_p": (0.95, 0.05, 1),
+    "repeat": (1.08, 0.8, 1.5),
+    "seed": (178, 0, 2147483647),
+}
+
+
+def caption_options(values):
+    if not isinstance(values, dict):
+        raise ValueError("反推参数格式有误。")
+    opts = {}
+    for name, (default, low, high) in CAPTION_LIMITS.items():
+        value = values.get(name, default)
+        if (type(value) not in (int, float) or not low <= value <= high
+                or not math.isfinite(value) or (type(default) is int and type(value) is not int)):
+            raise ValueError(f"{name} 超出范围，请填 {low} 到 {high} 之间的值。")
+        opts[name] = value
+    focus, style = values.get("focus", "all"), values.get("style", "tags")
+    if focus not in ("all", "outfit", "style", "pose", "detail", "adult", "custom"):
+        raise ValueError("不支持的反推模式。")
+    if style not in ("tags", "sentence", "booru"):
+        raise ValueError("不支持的输出格式。")
+    instruction = values.get("instruction", "")
+    if not isinstance(instruction, str) or len(instruction) > 400:
+        raise ValueError("补充要求最多 400 字。")
+    if focus == "custom" and not instruction.strip():
+        raise ValueError("自定义模式需要填写反推要求。")
+    return dict(opts, focus=focus, style=style, instruction=instruction.strip())
+
+
+def describe(png, options):
     with Image.open(io.BytesIO(png), formats=["PNG"]) as im:
-        if max(im.size) > 1024:
+        if max(im.size) > options["edge"]:
             raise ValueError("反推图片尺寸超出限制。")
         im.load()
-    return run_qwen(dict(image=base64.b64encode(png).decode("ascii"), focus=focus, tags=tags))
+    return run_qwen(dict(image=base64.b64encode(png).decode("ascii"), **options))
 
 
 _vision_lock = asyncio.Lock()
 
 
 @PromptServer.instance.routes.post("/character_atelier/describe")
+@PromptServer.instance.routes.post("/character_atelier/describe/v2")
 async def describe_region(request):
-    focus = request.query.get("focus", "all")
-    if (request.content_type != "image/png" or not 0 < (request.content_length or 0) <= 5_000_000
-            or focus not in {"all", "style", "outfit"}):
+    if request.content_type != "image/png" or not 0 < (request.content_length or 0) <= 10_000_000:
         return web.Response(status=400, text="请先选择有效参考图。")
     if _vision_lock.locked():
         return web.Response(status=409, text="上一张图片仍在反推，请稍后重试。")
     try:
+        raw = request.headers.get("X-Atelier-Options")
+        if raw is None:
+            values = dict(request.query, edge=1024)  # Previous editor versions.
+        else:
+            try:
+                values = json.loads(base64.b64decode(raw, validate=True).decode("utf8"))
+            except (ValueError, RecursionError):
+                raise ValueError("无法读取反推参数。") from None
+        options = caption_options(values)
         png = await request.read()
         async with _vision_lock:
-            result = await asyncio.to_thread(describe, png, focus, request.query.get("style") != "sentence")
+            result = await asyncio.to_thread(describe, png, options)
         return web.json_response({"text": result})
     except ValueError as error:
         return web.Response(status=400, text=str(error))

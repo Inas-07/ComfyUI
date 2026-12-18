@@ -2,6 +2,7 @@ import {drawCord} from "./cord.mjs";
 import {necktie} from "./tie.mjs";
 import {readPalette} from "./skin.mjs";
 import {smartPicker,paintSelection,preview,png} from "./selection.mjs";
+import {captionControls,encodeOptions} from "./caption.mjs";
 
 const widget=(n,k)=>n?.widgets?.find(w=>w.name===k);
 const value=(n,k)=>widget(n,k)?.value;
@@ -50,7 +51,10 @@ function panel(title){
 function viewport(ui,width,height,draw,focus) {
   const {cv,bar,viewBar=bar}=ui,g=cv.getContext("2d");
   let x=0,y=0,k=1,drag,space=false;
-  const refresh=()=>{g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,cv.width,cv.height);
+  let frame=0;
+  const refresh=()=>{
+    if(frame){cancelAnimationFrame(frame);frame=0}
+    g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,cv.width,cv.height);
     if(!width||!height)return;
     if(ui.keepVisible){
       const constrain=(v,s,limit)=>Math.min(limit-Math.min(42,s/2),Math.max(Math.min(42,s/2)-s,v));
@@ -86,7 +90,8 @@ function viewport(ui,width,height,draw,focus) {
     else fit(ui.initialView?.()??focus());
     sized=true;
   });
-  resize.observe(cv);ui.d.addEventListener("close",()=>resize.disconnect());
+  const redraw=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;refresh()})};
+  resize.observe(cv);ui.d.addEventListener("close",()=>{resize.disconnect();cancelAnimationFrame(frame)});
   cv.onwheel=e=>{e.preventDefault();if(!drag&&e.deltaY)zoom(e.deltaY<0?1.18:1/1.18,...screen(e))};
   ui.d.addEventListener("keydown",e=>{
     if(e.code==="Space"&&!["TEXTAREA","SELECT"].includes(e.target.tagName)&&
@@ -100,25 +105,28 @@ function viewport(ui,width,height,draw,focus) {
   ui.d.addEventListener("close",()=>window.removeEventListener("blur",resetSpace));
   cv.onpointerdown=e=>{
     if(drag||!e.isPrimary)return;
+    e.stopPropagation();
     const p=screen(e);
     if(e.button===1)e.preventDefault();
     cv.setPointerCapture(e.pointerId);
     drag={id:e.pointerId,x:p[0],y:p[1],pan:e.button===1||space||ui.pan};
     if(!drag.pan)ui.start?.(pos(p),e);
-    else cv.style.cursor="grabbing";
+    else {ui.leave?.();cv.style.cursor="grabbing"}
     refresh()
   };
   cv.onpointermove=e=>{
     if(!drag){
-      if(!space&&ui.hover?.(pos(screen(e)),e))refresh();
+      if(!space&&ui.hover?.(pos(screen(e)),e))redraw();
       return;
     }
     if(e.pointerId!==drag.id)return;
+    e.stopPropagation();
     const p=screen(e);
     if(drag.pan){x+=p[0]-drag.x;y+=p[1]-drag.y;drag.x=p[0];drag.y=p[1]}
     else ui.move?.(pos(p),e);
-    refresh()
+    redraw()
   };
+  cv.onpointerleave=()=>{if(!drag&&ui.leave?.())redraw()};
   cv.onlostpointercapture=e=>{
     if(!drag||drag.id!==e.pointerId)return;
     if(!drag.pan)ui.end?.();
@@ -189,16 +197,34 @@ async function paint(node,api,auto=false){
   const replay=()=>{layers.forEach((v,i)=>{ctx(v).clearRect(0,0,w,h);ctx(v).drawImage(saved[i],0,0)});stack.forEach(pen)};
   replay();
   const ui=panel("画选区 · 红色修改　橙色新皮肤　绿色取色并锁定"),{bar,foot,msg,d}=ui;
-  let smart;
+  let smart,tip=null;
+  const showTip=()=>mode==="修改"||mode==="橡皮";
+  function brushPreview(g,k){
+    if(!tip||!showTip())return;
+    const erase=mode==="橡皮",diameter=stroke?.size??Number(size.value);
+    g.save();g.globalAlpha=1;
+    // Use the stroke's image-space diameter and constant screen-space outlines.
+    // Keep the underlying edge visible and never bake the cursor into the mask.
+    const [x,y]=tip;
+    g.beginPath();g.arc(x,y,diameter/2,0,Math.PI*2);
+    if(stroke){g.fillStyle=erase?"rgba(45,219,247,.10)":"rgba(255,193,50,.10)";g.fill()}
+    g.lineWidth=3.2/k;g.strokeStyle="#101323";g.stroke();
+    g.lineWidth=1.6/k;g.strokeStyle=erase?"#78faff":"#ffef8a";g.stroke();
+    g.beginPath();g.moveTo(x-4/k,y);g.lineTo(x+4/k,y);
+    if(!erase){g.moveTo(x,y-4/k);g.lineTo(x,y+4/k)}
+    g.lineWidth=3.2/k;g.strokeStyle="#101323";g.stroke();
+    g.lineWidth=1.5/k;g.strokeStyle="white";g.stroke();g.restore();
+  }
   ui.preserveView=true;
   ui.initialView=()=>smart?.active?[0,0,w,h]:null;
   const refresh=viewport(ui,w,h,(g,k)=>{
-    g.drawImage(img,0,0);if(!overlay)return;
+    g.drawImage(img,0,0);if(!overlay){brushPreview(g,k);return}
     for(const layer of layers){
       if(smart?.replace&&layer!==ref)continue;
       g.globalAlpha=layer===ink?1:.57;g.drawImage(layer,0,0)
     }
     smart?.draw(g,k);
+    brushPreview(g,k);
   },()=>{
     const focus=smart?.focus;
     if(!focus)return bounds(area);
@@ -212,8 +238,9 @@ async function paint(node,api,auto=false){
     tools[name]=button(bar,name,()=>{
       if(smart.active&&name===mode)return;
       if(smart.active&&smart.marked)smart.take();
-      mode=name;ui.pan=name==="移动";overlay=true;
+      mode=name;ui.pan=name==="移动";overlay=true;tip=null;
       smart.activate(mode);
+      if(showTip())ui.cv.style.cursor=ui.cursor="none";
       for(const [key,b] of Object.entries(tools))b.classList.toggle("active",key===mode);
       if(mode==="领带")size.value=Math.round(Math.min(w,h)/36);
       if(mode==="绳索"){size.value=8;color.value="#bb1931"}
@@ -232,7 +259,7 @@ async function paint(node,api,auto=false){
     }
     const r=ctx(ref).getImageData(0,0,w,h).data;
     const m=new Uint8Array(w*h);for(let i=0;i<m.length;i++)m[i]=r[4*i+3];
-    msg.textContent="滚轮缩放 · 空格拖动 · 领带从结向下拖 · 橡皮擦除所有层";
+    msg.textContent=showTip()?"圆圈为当前笔刷范围 · 黄圈添加，青圈擦除 · 滚轮缩放 · 空格拖动平移":"滚轮缩放 · 空格拖动 · 领带从结向下拖 · 橡皮擦除所有层";
     if(m.some(v=>v>127)){
       const c=ctx(blank());c.drawImage(img,0,0);
       try{const tones=readPalette(c.getImageData(0,0,w,h).data,m);
@@ -248,10 +275,17 @@ async function paint(node,api,auto=false){
   for(const kind of ["重取","清空"])button(foot,kind,()=>{if(kind==="清空")smart.clear();stack.push({kind});update()});
   d.addEventListener("keydown",e=>{if(e.ctrlKey&&e.key==="z"){e.preventDefault();undo()}});
   ui.start=(p,e)=>{overlay=true;if(smart.active){smart.start(p,e);return}
+    if(e.button!==0)return;
+    tip=p;
     stroke={kind:mode,pts:[p,[p[0]+.01,p[1]]],size:+size.value,color:color.value};
     stack.push(stroke);pen(stroke)};
-  ui.hover=(p,e)=>smart.hover(p,e);
+  ui.hover=(p,e)=>{
+    if(!showTip())return smart.hover(p,e);
+    tip=p;return true;
+  };
+  ui.leave=()=>{const visible=showTip()&&!!tip;tip=null;return visible};
   ui.move=(p,e)=>{if(smart.active){smart.move(p,e);return}if(!stroke)return;stroke.pts.push(p);
+    tip=p;
     if(mode==="领带")replay();
     else pen({...stroke,kind:mode==="绳索"?"草图":mode,pts:stroke.pts.slice(-2)})};
   ui.end=()=>{if(smart.active){smart.end();return}
@@ -360,9 +394,7 @@ async function reversePrompt(node,api){
     for(const [key,name] of Object.entries(opts))v.add(new Option(name,key));
     return v;
   }
-  const focus=menu("反推内容",{all:"整体描述",outfit:"服饰与配件",style:"画风与光影"});
-  const style=menu("提示词格式",{tags:"英文标签",sentence:"英文短句"});
-  if(selectedModel(node)==="Anima Base 1.0")style.value="sentence";
+  const config=captionControls({node,ui,element,button,menu,anima:selectedModel(node)==="Anima Base 1.0"});
   const run=button(bar,"开始反推",describe,"primary");
   const answer=element(d,"textarea");answer.style.marginTop="10px";
   answer.placeholder="反推结果可编辑，确认后才会写入 04。";
@@ -445,6 +477,7 @@ async function reversePrompt(node,api){
   };
   function lock(v){
     busy=v;
+    config.lock(v);
     for(const el of bar.querySelectorAll("button,select"))el.disabled=v;
     for(const el of viewBar.querySelectorAll("button"))el.disabled=!img;
     ui.view.local.disabled=clear.disabled=!rect||busy;
@@ -470,12 +503,12 @@ async function reversePrompt(node,api){
   };
   async function describe(){
     if(!img||busy)return;
+    const settings=config.save();
     lock(true);msg.textContent="本机 Qwen 正在识图… 首次加载可能需要几十秒。";
     try{
-      const query=new URLSearchParams({focus:focus.value,style:style.value});
-      const body=await png(preview(img,rect||[0,0,img.width,img.height],768));
-      const r=await api.fetchApi("/character_atelier/describe?"+query,{
-        method:"POST",body,headers:{"Content-Type":"image/png"}});
+      const body=await png(preview(img,rect||[0,0,img.width,img.height],settings.edge));
+      const r=await api.fetchApi("/character_atelier/describe/v2",{
+        method:"POST",body,headers:{"Content-Type":"image/png","X-Atelier-Options":encodeOptions(settings)}});
       if(!r.ok)throw Error(r.status===404?"请重启 ComfyUI 后端加载反推功能。":(await r.text()).slice(0,160));
       answer.value=(await r.json()).text;
       msg.textContent="请核对颜色和细节。可编辑英文后填入上框，排除项保持原样。";
