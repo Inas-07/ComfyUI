@@ -1,5 +1,5 @@
 // Only explicit settings are saved with the prompt node, never the reference image.
-const defaults={edge:768,visual:640,words:60,tokens:180,temperature:.1,top_p:.95,repeat:1.08,seed:178};
+const defaults={edge:768,visual:640,words:60,tokens:180,temperature:.1,top_p:.95,repeat:1.08,seed:178,threshold:.17,tag_count:60};
 const profiles={
   fast:{edge:512,visual:384,words:35,tokens:112},
   balanced:{edge:768,visual:640,words:60,tokens:180},
@@ -8,11 +8,13 @@ const profiles={
 
 export function captionControls({node,ui,element,button,menu,anima}){
   const {bar,d,msg,cv}=ui;
-  const initial={focus:"all",style:anima?"sentence":"tags",...defaults,instruction:""};
+  const initial={engine:"qwen",focus:"all",style:anima?"sentence":"tags",...defaults,instruction:""};
+  const engine=menu("反推模型",{qwen:"Qwen 3.5 · 9B",torii:"ToriiGate 0.5",pixai:"PixAI Tagger 1.0",hybrid:"PixAI + ToriiGate"});
   const focus=menu("反推内容",{all:"整体描述",outfit:"服饰与配件",style:"画风与光影",
     detail:"局部细节",pose:"姿势与互动",adult:"成人向细节",custom:"自定义要求"});
   const style=menu("提示词格式",{tags:"英文标签",booru:"Danbooru 标签",sentence:"英文描述"});
   const preset=menu("反推精度",{fast:"快速",balanced:"均衡",fine:"精细",manual:"自定参数"});
+  const format=menu("ToriiGate 描述长度",{short:"简洁描述",long:"详细描述"});
   const toggle=button(bar,"反推参数",()=>expand(box.hidden));
   const box=element(d,"fieldset");bar.after(box);box.className="ca-caption-options";
   element(d,"style",`
@@ -29,7 +31,8 @@ export function captionControls({node,ui,element,button,menu,anima}){
     ["edge","长边上限 (px)",384,1536,1],["visual","视觉 Token 上限",256,2048,1],
     ["words","目标词数上限",10,300,1],["tokens","输出 Token 上限",32,896,1],
     ["temperature","温度",0,1.5,.01],["top_p","Top P",.05,1,.01],
-    ["repeat","重复惩罚",.8,1.5,.01],["seed","随机种子",0,2147483647,1]
+    ["repeat","重复惩罚",.8,1.5,.01],["seed","随机种子",0,2147483647,1],
+    ["threshold","通用标签阈值",.01,.99,.01],["tag_count","最多标签数",1,150,1]
   ]){
     const input=element(element(grid,"label",label),"input");
     Object.assign(input,{type:"number",min,max,step,required:true});
@@ -41,7 +44,20 @@ export function captionControls({node,ui,element,button,menu,anima}){
   Object.assign(instruction,{type:"text",maxLength:400,placeholder:"例如，区分两个人的动作，重点描述衣物层次和遮挡关系"});
   button(extra,"恢复默认",()=>{assign(initial);msg.textContent="已恢复默认值。保存参数或开始反推后写入节点。"});
   button(extra,"保存参数",()=>{save();msg.textContent="已写入 04 节点。保存工作流后，新打开时也会沿用。"},"primary");
-  element(box,"small","精度预设调整前四项。视觉上限越高，耗时和显存占用可能越高。词数是提示目标，输出 Token 是硬限制。");
+  const note=element(box,"small");
+  function showEngine(){
+    const qwen=engine.value==="qwen",pixai=engine.value==="pixai",combo=engine.value==="hybrid";
+    const show=(el,yes)=>el.style.display=yes?"":"none";
+    for(const el of [focus,style,preset,instruction.parentNode])show(el,qwen);
+    show(format,!qwen&&!pixai);
+    for(const [k,f] of Object.entries(fields)){
+      const showField=k==="threshold"||k==="tag_count"?pixai||combo:k==="words"?qwen:k==="edge"||!pixai;
+      show(f.parentNode,showField);f.disabled=!showField;
+    }
+    note.textContent=qwen?"精度预设调整前四项。视觉上限越高，耗时和显存占用可能越高。词数是提示目标，输出 Token 是硬限制。":
+      pixai?"输出通用与画风标签，按置信度排序。降低通用阈值可增加候选。输入在本机按比例处理至 1008 像素。":
+      (combo?"先由 PixAI 识别标签，再由 ToriiGate 参考标签生成英文描述。":"ToriiGate 使用专用描述格式，输出英文自然语言。");
+  }
   const normalHeight=cv.style.height;
   function expand(open){
     box.hidden=!open;toggle.setAttribute("aria-expanded",String(open));
@@ -54,26 +70,36 @@ export function captionControls({node,ui,element,button,menu,anima}){
   }
   function assign(opts){
     for(const [key,f] of Object.entries(fields))f.value=opts[key]??initial[key];
+    engine.value=opts.engine;format.value=opts.format||"short";
+    if(!engine.value)engine.value="qwen";
+    if(!format.value)format.value="short";
     focus.value=opts.focus;style.value=opts.style;
     if(!focus.value)focus.value=initial.focus;
     if(!style.value)style.value=initial.style;
-    instruction.value=opts.instruction||"";detect();
+    instruction.value=opts.instruction||"";detect();showEngine();
   }
+  engine.onchange=()=>{
+    if(engine.value!=="qwen"&&fields.edge.valueAsNumber===768)fields.edge.value=1008;
+    detect();showEngine();expand(true);
+  };
+  format.onchange=()=>{
+    fields.tokens.value=format.value==="long"?600:220;detect();
+  };
   preset.onchange=()=>{
     if(preset.value==="manual"){expand(true);fields.edge.focus();return}
     for(const [key,v] of Object.entries(profiles[preset.value]))fields[key].value=v;
   };
   focus.onchange=()=>{if(focus.value==="custom"){expand(true);instruction.focus()}};
   function save(){
-    const opts={focus:focus.value,style:style.value,instruction:instruction.value.trim()};
-    if(opts.focus==="custom"&&!opts.instruction){
+    const opts={engine:engine.value,format:format.value,focus:focus.value,style:style.value,instruction:instruction.value.trim()};
+    if(opts.engine==="qwen"&&opts.focus==="custom"&&!opts.instruction){
       expand(true);instruction.focus();throw Error("请填写自定义反推要求。");
     }
     for(const [k,f] of Object.entries(fields)){
       if(!f.checkValidity()){
         expand(true);f.focus();throw Error(f.parentNode.textContent+" 需要填写 "+f.min+" 到 "+f.max+" 之间的值。");
       }
-      opts[k]=f.valueAsNumber;
+      opts[k]=Number.isFinite(f.valueAsNumber)?f.valueAsNumber:defaults[k];
     }
     if(JSON.stringify(node.properties.atelierCaption)!==JSON.stringify(opts)){
       node.graph?.beforeChange?.();
@@ -82,8 +108,8 @@ export function captionControls({node,ui,element,button,menu,anima}){
     }
     return opts;
   }
-  assign({...initial,...node.properties.atelierCaption});expand(focus.value==="custom");
-  return {save,lock(v){box.disabled=v}};
+  assign({...initial,...node.properties.atelierCaption});expand(focus.value==="custom"||engine.value!=="qwen");
+  return {save,lock(v){box.disabled=v},name:()=>engine.selectedOptions[0].textContent};
 }
 
 export function encodeOptions(options){

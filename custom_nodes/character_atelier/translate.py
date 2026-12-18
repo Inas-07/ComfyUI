@@ -47,8 +47,10 @@ NEG: second tie, bent tie, twisted fabric
 def describe(data, llama):
     from llama_cpp.llama_chat_format import Qwen35ChatHandler
 
+    torii = data.get("engine") in ("torii", "hybrid")
     handler = Qwen35ChatHandler(clip_model_path=data["projection"], verbose=False,
                                 use_gpu=data["layers"] > 0, enable_thinking=False,
+                                add_vision_id=not torii, image_min_tokens=256 if torii else -1,
                                 image_max_tokens=data["visual"])
     task = {
         "outfit": "Describe only the visible clothing and accessories, their shape, material, color, placement and folds.",
@@ -76,6 +78,17 @@ def describe(data, llama):
             {"type": "text", "text": task},
         ]},
     ]
+    if torii:
+        # ToriiGate 0.5 has a caption-specific template. Do not use it for chat.
+        fmt = ("Write a short, concrete caption of the main objects and details without embellishment."
+               if data["format"] == "short" else
+               "Describe this image in detail using natural English. Be precise about each visible subject.")
+        query = "# Captioning format:\n" + fmt
+        if data.get("hints"):
+            query += "\n\n# Booru tags for the image\n[" + ", ".join(data["hints"]) + "]"
+        query += "\n\n# Characters on picture:\nDo not guess names for characters.\n"
+        messages[0]["content"] = "You are image captioning expert. Describe user's picture according to requested format and instructions."
+        messages[1]["content"][1]["text"] = query
     with closing(llama(model_path=data["path"], chat_handler=handler, n_gpu_layers=data["layers"],
                        n_threads=6, n_ctx=max(3072, data["visual"]+data["tokens"]+1536),
                        n_batch=512, verbose=False)) as model:

@@ -1,6 +1,6 @@
 {
   "id": "610f8a7e-6095-4550-9c93-f00bc54a01d1",
-  "revision": 4,
+  "revision": 5,
   "last_node_id": 51,
   "last_link_id": 85,
   "nodes": [
@@ -225,9 +225,10 @@
           ]
         }
       ],
-      "title": "02  必需  ·  选区或示例",
+      "title": "02  必需  ·  选区随原图保存",
       "properties": {
-        "Node name for S&R": "AtelierBrush"
+        "Node name for S&R": "AtelierBrush",
+        "restoreImageMask": true
       },
       "widgets_values": [
         "胸针 · 蓝宝石",
@@ -1725,7 +1726,7 @@
         }
       },
       "widgets_values": [
-        "用 02 智能选区时，下方保留默认有效图片即可。\n若要用原生编辑器，下方换成与 01 相同的图，右键画遮罩，再将 02 切到「使用右键蒙版」。"
+        "02 点「应用到节点」会按图片保存蒙版。换回同一张图可恢复，未应用的草稿用「恢复本图蒙版」找回。\n若用原生遮罩，请在下方加载同一张原图、右键画遮罩，并在 02 选「使用右键蒙版」。"
       ],
       "color": "#224365",
       "bgcolor": "#233852"
@@ -1755,7 +1756,7 @@
         }
       },
       "widgets_values": [
-        "B 组 03a 设为 true，03b 选择 noobaiInpainting_v10.safetensors。\nG 组选 WAI Illustrious v17 或 NoobAI XL 1.1。Anima、Pony 和 FabricatedXL 自动跳过，运行后看左下角状态。\n\n换胸针时试用控制强度 0.20。强度太高可能只补出白布。若要去掉配饰并补布，可适当提高。03 的修改幅度控制降噪，两者独立。\n\n关闭 03a 可恢复普通重绘。黑色控制图仍会预览。其他类型的 ControlNet 需要不同的预处理，不要直接切到 Canny。"
+        "B 组 03a 设为 true，03b 选择 noobaiInpainting_v10.safetensors。\nG 组选 WAI、NoobAI XL 或 PornMaster-Anime IL-V5。Anima、Pony 和 FabricatedXL 自动跳过，运行后看左下角状态。\n\n换胸针时试用控制强度 0.20。强度太高可能只补出白布。若要去掉配饰并补布，可适当提高。03 的修改幅度控制降噪，两者独立。\n\n关闭 03a 可恢复普通重绘。黑色控制图仍会预览。其他类型的 ControlNet 需要不同的预处理，不要直接切到 Canny。"
       ],
       "color": "#005049",
       "bgcolor": "#153d3c"
@@ -1785,7 +1786,7 @@
         }
       },
       "widgets_values": [
-        "上框写预期效果，或点「图片反推」框选参考图。下框为可选排除项。\n\n示例可留空。自画选区没有预设时需填写目标或选择内容。英文直通必须填上框。\n\n有中文会自动翻译，输入不变时可复用缓存。图片反推需手动点击。"
+        "上框描述目标，下框填排除项。示例可留空。自画选区无预设时需写目标或选择内容。英文直通必须填上框。\n\n「图片反推」可选本地模型，拖框只看局部。「反推参数」可保存到 04 节点，之后请保存工作流。\n\n中文目标仍由 Qwen 转换。输入不变时可复用缓存。"
       ],
       "color": "#713913",
       "bgcolor": "#493723"
@@ -1845,7 +1846,7 @@
         }
       },
       "widgets_values": [
-        "绿色必需，橙色按条件填写，蓝色可选。换图后用 02 智能选区，04 写目标或选预设。03 的修改幅度和种子为 0 时沿用方案。\n\n下拉框选绘图底模。B 组 03a 控制 NoobAI 重绘辅助，03b 指定文件。默认开启，WAI 与 NoobAI XL 可用。底部 I 组可调强度、查看状态。"
+        "绿色必需，橙色按条件填写，蓝色可选。换图后用 02 智能选区，04 写目标或选预设。03 的修改幅度和种子为 0 时沿用方案。\n\n下拉框选绘图底模。B 组 03a 控制 NoobAI 重绘辅助，03b 指定文件。默认开启，WAI、NoobAI XL 与 PornMaster-Anime IL-V5 可用。底部 I 组可调强度、查看状态。"
       ],
       "color": "#224365",
       "bgcolor": "#233852"
@@ -1973,7 +1974,7 @@
           ]
         }
       ],
-      "title": "03a  NoobAI 开关  ·  仅 WAI / NoobAI XL",
+      "title": "03a  重绘开关 · WAI / NoobAI / IL-V5",
       "properties": {
         "Node name for S&R": "PrimitiveBoolean"
       },
@@ -2097,7 +2098,7 @@
       },
       "widgets_values": [
         "",
-        "^(WAI Illustrious v17|NoobAI XL 1\\.1)$",
+        "^(WAI Illustrious v17|NoobAI XL 1\\.1|PornMaster-Anime IL-V5)$",
         false,
         false,
         false
@@ -3475,7 +3476,7 @@
     },
     {
       "id": 9,
-      "title": "I　NoobAI 局部重绘  ·  03a 开关，支持 WAI 与 NoobAI，其余底模自动跳过",
+      "title": "I　NoobAI 局部重绘 · 03a 开关，支持 WAI、NoobAI XL 与 PornMaster-Anime IL-V5",
       "bounding": [
         0,
         2135,

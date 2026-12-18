@@ -1,9 +1,12 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { controls } from "./controls.mjs";
+import { controls, bindImageMasks } from "./controls.mjs";
 
 app.registerExtension({
   name: "CharacterAtelier.Native",
+  afterConfigureGraph(){
+    bindImageMasks(app.graph,api);
+  },
   setup() {
     // A link to an additional native workflow tab, only on explicit navigation.
     const choice = new URLSearchParams(location.search).get("atelier");

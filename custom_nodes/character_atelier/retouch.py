@@ -37,14 +37,17 @@ EXTRA = {"自定义": "", "垂直黑领带": TASKS["tie"][0], "黑色蝴蝶结":
          "破损白袖": TASKS["arm"][0], "去掉薄袜": "one bare leg, natural skin tone, subtle shading, clean contours",
          "蓝宝石胸针": TASKS["badge"][0]}
 ANIMA = "Anima Base 1.0"
+ILV5 = "PornMaster-Anime IL-V5"
 MODELS = {
     "WAI Illustrious v17": ("waiIllustriousSDXL_v170.safetensors", "masterpiece, best quality, amazing quality, "),
     ANIMA: ("anima-base-v1.0.safetensors", "masterpiece, best quality, score_7, "),
     "NoobAI XL 1.1": ("NoobAI-XL-v1.1.safetensors", "masterpiece, best quality, newest, absurdres, highres, "),
     "Pony V6 XL": ("ponyDiffusionV6XL_v6StartWithThisOne.safetensors", "score_9, score_8_up, score_7_up, score_6_up, score_5_up, score_4_up, source_anime, "),
     "FabricatedXL 7": ("fabricatedXL_v70.safetensors", ""),
+    ILV5: ("PornMaster-Anime-IL-V5-VAE.safetensors", "masterpiece, best quality, "),
 }
 QWEN = "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q8_0.gguf"
+TORII = "ToriiGate-0.5-Q8_0.gguf"
 
 
 def multi(s=""):
@@ -236,20 +239,27 @@ def translate(text, tags):
 
 
 def run_qwen(payload):
-    path = Path(folder_paths.models_dir)/"LLM"/QWEN
+    torii = payload.get("engine") in ("torii", "hybrid")
+    path = Path(folder_paths.models_dir)/"LLM"/(TORII if torii else QWEN)
     if not path.is_file():
-        raise ValueError("需要本机 Qwen3.5 9B Q8 文件，也可直接输入英文。")
+        raise ValueError(f"请检查 models/LLM 下的 {path.name}。")
     vision = "image" in payload
     if vision:
-        projection = path.with_name("mmproj-" + QWEN.replace("Q8_0", "BF16"))
+        projection = path.with_name("ToriiGate-0.5-fp16.mmproj.gguf" if torii
+                                    else "mmproj-" + QWEN.replace("Q8_0", "BF16"))
         if not projection.is_file():
-            raise ValueError("请在 models/LLM 中放置与 Qwen3.5 9B 配套的 mmproj 文件。")
+            raise ValueError(f"请检查 models/LLM 下的 {projection.name}。")
         payload["projection"] = str(projection)
     free = torch.cuda.mem_get_info()[0] / 1024**3 if torch.cuda.is_available() else 0
     reserve = 3.6 if vision else 2.2
-    payload.update(path=str(path), layers=max(0, min(22, int((free-reserve)*3))))
+    payload.update(path=str(path), layers=max(0, min(22, int((free-reserve)*(5 if torii else 3)))))
+    return run_worker("translate.py", payload)
+
+
+def run_worker(script, payload):
+    vision = "image" in payload
     # Keep llama's OpenMP libraries and transient model out of the ComfyUI process.
-    with subprocess.Popen([sys.executable, "-s", "-X", "utf8", str(ROOT/"translate.py")],
+    with subprocess.Popen([sys.executable, "-s", "-B", "-X", "utf8", str(ROOT/script)],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           encoding="utf-8", errors="replace",
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as p:
@@ -351,6 +361,8 @@ class Loader(Base):
 
     def run(self, 模型名):
         filename = MODELS[模型名][0]
+        if 模型名 == ILV5 and not folder_paths.get_full_path("checkpoints", filename):
+            raise ValueError(f"未找到 {filename}。请检查 models/checkpoints 中的权重是否下载完成。")
         if 模型名 != ANIMA:
             return nodes.CheckpointLoaderSimple().load_checkpoint(filename)
         model = nodes.UNETLoader().load_unet(filename, "default")[0]

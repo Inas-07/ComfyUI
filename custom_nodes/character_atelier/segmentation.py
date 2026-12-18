@@ -17,7 +17,7 @@ import torch
 
 import folder_paths
 from server import PromptServer
-from .retouch import run_qwen
+from .retouch import run_qwen, run_worker
 
 
 @lru_cache(maxsize=1)
@@ -135,6 +135,8 @@ CAPTION_LIMITS = {
     "top_p": (0.95, 0.05, 1),
     "repeat": (1.08, 0.8, 1.5),
     "seed": (178, 0, 2147483647),
+    "threshold": (0.17, 0.01, 0.99),
+    "tag_count": (60, 1, 150),
 }
 
 
@@ -148,6 +150,9 @@ def caption_options(values):
                 or not math.isfinite(value) or (type(default) is int and type(value) is not int)):
             raise ValueError(f"{name} 超出范围，请填 {low} 到 {high} 之间的值。")
         opts[name] = value
+    engine = values.get("engine", "qwen")
+    if engine not in ("qwen", "torii", "pixai", "hybrid"):
+        raise ValueError("没有这个本机反推模型。")
     focus, style = values.get("focus", "all"), values.get("style", "tags")
     if focus not in ("all", "outfit", "style", "pose", "detail", "adult", "custom"):
         raise ValueError("不支持的反推模式。")
@@ -156,9 +161,12 @@ def caption_options(values):
     instruction = values.get("instruction", "")
     if not isinstance(instruction, str) or len(instruction) > 400:
         raise ValueError("补充要求最多 400 字。")
-    if focus == "custom" and not instruction.strip():
+    if engine == "qwen" and focus == "custom" and not instruction.strip():
         raise ValueError("自定义模式需要填写反推要求。")
-    return dict(opts, focus=focus, style=style, instruction=instruction.strip())
+    length = values.get("format", "short")
+    if length not in ("short", "long"):
+        raise ValueError("请选择有效的描述长度。")
+    return dict(opts, engine=engine, format=length, focus=focus, style=style, instruction=instruction.strip())
 
 
 def describe(png, options):
@@ -166,7 +174,19 @@ def describe(png, options):
         if max(im.size) > options["edge"]:
             raise ValueError("反推图片尺寸超出限制。")
         im.load()
-    return run_qwen(dict(image=base64.b64encode(png).decode("ascii"), **options))
+    payload = dict(image=base64.b64encode(png).decode("ascii"), **options)
+    if options["engine"] in ("pixai", "hybrid"):
+        root = Path(folder_paths.models_dir) / "pixai" / "pixai-tagger-v1.0"
+        if not (root / "model.safetensors").is_file():
+            raise ValueError("请检查 models/pixai/pixai-tagger-v1.0 中的权重。")
+        # Sequential processes release VRAM before the VLM starts.
+        tags = run_worker("pixai.py", dict(payload, directory=str(root)))
+        if options["engine"] == "pixai":
+            if not tags:
+                raise ValueError("没有标签达到阈值。请适当降低阈值，或扩大框选范围。")
+            return ", ".join(tags)
+        payload["hints"] = tags
+    return run_qwen(payload)
 
 
 _vision_lock = asyncio.Lock()
@@ -197,4 +217,4 @@ async def describe_region(request):
         return web.Response(status=400, text=str(error))
     except Exception:
         logging.exception("Character Atelier image description failed")
-        return web.Response(status=500, text="图片反推没有完成，请查看 ComfyUI 日志并检查本地 Qwen 模型。")
+        return web.Response(status=500, text="图片反推没有完成，请查看 ComfyUI 日志并检查本地模型。")
