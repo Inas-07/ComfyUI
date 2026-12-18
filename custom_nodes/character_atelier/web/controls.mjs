@@ -48,33 +48,83 @@ function panel(title){
   return {d,head,bar,cv,foot,msg}
 }
 function viewport(ui,width,height,draw,focus) {
-  const {cv,bar}=ui,g=cv.getContext("2d");
+  const {cv,bar,viewBar=bar}=ui,g=cv.getContext("2d");
   let x=0,y=0,k=1,drag,space=false;
   const refresh=()=>{g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,cv.width,cv.height);
-    g.save();g.translate(x,y);g.scale(k,k);draw(g,k,x);g.restore()};
-  const fit=(box=[0,0,width,height])=>{const [a,b,w,h]=box;k=.96*Math.min(cv.width/w,cv.height/h);x=cv.width/2-(a+w/2)*k;y=cv.height/2-(b+h/2)*k;refresh()};
-  const zoom=(m,a=cv.width/2,b=cv.height/2)=>{const t=Math.min(30,Math.max(.02,k*m))/k;
-    x=a-(a-x)*t;y=b-(b-y)*t;k*=t;refresh()};
-  button(bar,"全图",()=>fit());button(bar,"局部",()=>fit(focus()));button(bar,"−",()=>zoom(.8));button(bar,"＋",()=>zoom(1.25));
-  button(bar,"1:1",()=>zoom(1/k));
-  const pos=e=>[(e.offsetX-x)/k,(e.offsetY-y)/k];
-  const resize=new ResizeObserver(()=>{cv.width=cv.clientWidth;cv.height=cv.clientHeight;fit(ui.initialView?.()??focus())});
-  resize.observe(cv);ui.d.addEventListener("close",()=>resize.disconnect());
-  cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.18:.85,e.offsetX,e.offsetY)};
-  ui.d.addEventListener("keydown",e=>{if(e.code==="Space"&&!["INPUT","TEXTAREA"].includes(e.target.tagName)){e.preventDefault();space=true}});
-  ui.d.onkeyup=e=>{if(e.code==="Space")space=false};
-  cv.onpointerdown=e=>{
-    cv.setPointerCapture(e.pointerId);
-    drag={x:e.offsetX,y:e.offsetY,pan:e.button===1||space||ui.pan};
-    if(!drag.pan)ui.start?.(pos(e),e);refresh()
+    if(!width||!height)return;
+    if(ui.keepVisible){
+      const constrain=(v,s,limit)=>Math.min(limit-Math.min(42,s/2),Math.max(Math.min(42,s/2)-s,v));
+      x=constrain(x,width*k,cv.width);y=constrain(y,height*k,cv.height);
+    }
+    g.save();g.translate(x,y);g.scale(k,k);draw(g,k,x,y);g.restore()};
+  const fit=(box=[0,0,width,height])=>{
+    const [a,b,w,h]=box;
+    if(!w||!h||!cv.width||!cv.height)return;
+    k=Math.min(32,.96*Math.min(cv.width/w,cv.height/h));
+    x=cv.width/2-(a+w/2)*k;y=cv.height/2-(b+h/2)*k;refresh()
   };
-  cv.onpointermove=e=>{
-    if(!drag)return;
-    if(drag.pan){x+=e.offsetX-drag.x;y+=e.offsetY-drag.y;drag.x=e.offsetX;drag.y=e.offsetY}
-    else ui.move?.(pos(e),e);
+  const zoom=(m,a=cv.width/2,b=cv.height/2)=>{const t=Math.min(32,Math.max(.01,k*m))/k;
+    x=a-(a-x)*t;y=b-(b-y)*t;k*=t;refresh()};
+  button(viewBar,"全图",()=>fit());
+  const local=button(viewBar,ui.focusLabel||"局部",()=>fit(focus()));
+  button(viewBar,"−",()=>zoom(.8));button(viewBar,"＋",()=>zoom(1.25));
+  button(viewBar,"1:1",()=>zoom(1/k));
+  ui.view={local,get scale(){return k},setSize(w,h){width=w;height=h;drag=null;fit()}};
+  // Pointer capture can put the cursor outside the element. Keep subpixel precision
+  // until the tool converts canvas coordinates to source pixels.
+  const screen=e=>{
+    const r=cv.getBoundingClientRect();
+    return [(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height];
+  };
+  const pos=([a,b])=>[(a-x)/k,(b-y)/k];
+  let sized=false;
+  const resize=new ResizeObserver(()=>{
+    if(!cv.clientWidth||!cv.clientHeight)return;
+    const dx=cv.clientWidth-cv.width,dy=cv.clientHeight-cv.height;
+    cv.width=cv.clientWidth;cv.height=cv.clientHeight;
+    if(sized&&ui.preserveView){x+=dx/2;y+=dy/2;refresh()}
+    else fit(ui.initialView?.()??focus());
+    sized=true;
+  });
+  resize.observe(cv);ui.d.addEventListener("close",()=>resize.disconnect());
+  cv.onwheel=e=>{e.preventDefault();if(!drag&&e.deltaY)zoom(e.deltaY<0?1.18:1/1.18,...screen(e))};
+  ui.d.addEventListener("keydown",e=>{
+    if(e.code==="Space"&&!["TEXTAREA","SELECT"].includes(e.target.tagName)&&
+        !(e.target.tagName==="INPUT"&&e.target.type!=="range")){
+      e.preventDefault();space=true
+    }
+  });
+  ui.d.onkeyup=e=>{if(e.code==="Space")space=false};
+  const resetSpace=()=>{space=false};
+  window.addEventListener("blur",resetSpace);
+  ui.d.addEventListener("close",()=>window.removeEventListener("blur",resetSpace));
+  cv.onpointerdown=e=>{
+    if(drag||!e.isPrimary)return;
+    const p=screen(e);
+    if(e.button===1)e.preventDefault();
+    cv.setPointerCapture(e.pointerId);
+    drag={id:e.pointerId,x:p[0],y:p[1],pan:e.button===1||space||ui.pan};
+    if(!drag.pan)ui.start?.(pos(p),e);
+    else cv.style.cursor="grabbing";
     refresh()
   };
-  cv.onlostpointercapture=()=>{if(drag&&!drag.pan)ui.end?.();drag=null;refresh()};
+  cv.onpointermove=e=>{
+    if(!drag){
+      if(!space&&ui.hover?.(pos(screen(e)),e))refresh();
+      return;
+    }
+    if(e.pointerId!==drag.id)return;
+    const p=screen(e);
+    if(drag.pan){x+=p[0]-drag.x;y+=p[1]-drag.y;drag.x=p[0];drag.y=p[1]}
+    else ui.move?.(pos(p),e);
+    refresh()
+  };
+  cv.onlostpointercapture=e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    if(!drag.pan)ui.end?.();
+    else cv.style.cursor=ui.pan?"grab":ui.cursor||"";
+    drag=null;refresh()
+  };
   return refresh
 }
 function bounds(layer){
@@ -140,6 +190,7 @@ async function paint(node,api,auto=false){
   replay();
   const ui=panel("画选区 · 红色修改　橙色新皮肤　绿色取色并锁定"),{bar,foot,msg,d}=ui;
   let smart;
+  ui.preserveView=true;
   ui.initialView=()=>smart?.active?[0,0,w,h]:null;
   const refresh=viewport(ui,w,h,(g,k)=>{
     g.drawImage(img,0,0);if(!overlay)return;
@@ -157,24 +208,28 @@ async function paint(node,api,auto=false){
     return box;
   });
   const tools={};
-  for(const name of ["智能选区","修改","新皮肤","取肤色","草图","领带","绳索","橡皮","移动"]){
+  for(const name of ["智能选区","磁力套索","修改","新皮肤","取肤色","草图","领带","绳索","橡皮","移动"]){
     tools[name]=button(bar,name,()=>{
-      if(smart.active&&name==="智能选区")return;
+      if(smart.active&&name===mode)return;
       if(smart.active&&smart.marked)smart.take();
       mode=name;ui.pan=name==="移动";overlay=true;
-      smart.activate(mode==="智能选区");
+      smart.activate(mode);
       for(const [key,b] of Object.entries(tools))b.classList.toggle("active",key===mode);
       if(mode==="领带")size.value=Math.round(Math.min(w,h)/36);
       if(mode==="绳索"){size.value=8;color.value="#bb1931"}
       if(mode==="取肤色")size.value=12;
       for(const el of [color,size,px])el.style.display=smart.active?"none":"";
-      size.oninput();refresh()
+      size.oninput();status();refresh()
     })
   }
   const color=element(bar,"input");color.type="color";color.value="#252333";color.title="草图和绳索颜色";
   const size=element(bar,"input");Object.assign(size,{type:"range",min:1,max:180,value:16});
   const px=element(bar,"label");size.oninput=()=>px.textContent=size.value+" px";size.oninput();
   const status=()=>{
+    if(mode==="磁力套索"){
+      msg.textContent="滚轮缩放 · 空格拖动平移 · Backspace 撤点 · Esc 放弃当前路径";
+      return;
+    }
     const r=ctx(ref).getImageData(0,0,w,h).data;
     const m=new Uint8Array(w*h);for(let i=0;i<m.length;i++)m[i]=r[4*i+3];
     msg.textContent="滚轮缩放 · 空格拖动 · 领带从结向下拖 · 橡皮擦除所有层";
@@ -195,7 +250,8 @@ async function paint(node,api,auto=false){
   ui.start=(p,e)=>{overlay=true;if(smart.active){smart.start(p,e);return}
     stroke={kind:mode,pts:[p,[p[0]+.01,p[1]]],size:+size.value,color:color.value};
     stack.push(stroke);pen(stroke)};
-  ui.move=p=>{if(smart.active){smart.move(p);return}if(!stroke)return;stroke.pts.push(p);
+  ui.hover=(p,e)=>smart.hover(p,e);
+  ui.move=(p,e)=>{if(smart.active){smart.move(p,e);return}if(!stroke)return;stroke.pts.push(p);
     if(mode==="领带")replay();
     else pen({...stroke,kind:mode==="绳索"?"草图":mode,pts:stroke.pts.slice(-2)})};
   ui.end=()=>{if(smart.active){smart.end();return}
@@ -214,7 +270,7 @@ async function paint(node,api,auto=false){
     if(active.some(s=>s.kind==="取肤色"))set(find(node,"Palette"),"来源","本图绿色取色");
     d.close()
   },"primary");
-  tools[auto?"智能选区":"修改"].click();status()
+  tools[auto?"智能选区":"修改"].click()
 }
 
 const files={arm:"Skin_LeftSleeve.png",leg:"Skin_RightLeg.png",wrap:"Cord_Wrap.png",badge:"Sapphire.png",tie:"Tie_Satin_Clean.png",soft:"Tie_Soft_Clean.png"};
@@ -288,15 +344,17 @@ async function visual(node,api){
   await load()
 }
 async function reversePrompt(node,api){
-  const {d,bar,cv,foot,msg}=panel("图片反推 · 本机 Qwen 3.5");
-  d.style.width="min(94vw,1040px)";
-  cv.style.height="min(42vh,440px)";cv.style.cursor="crosshair";
+  const ui=panel("图片反推 · 本机 Qwen 3.5"),{d,bar,cv,foot,msg}=ui;
+  d.style.width="min(94vw,1340px)";
+  cv.style.height="clamp(230px, 100vh - 394px, 720px)";cv.style.cursor="crosshair";
+  const viewBar=element(d,"nav");bar.after(viewBar);
+  Object.assign(ui,{viewBar,focusLabel:"选区放大",keepVisible:true,preserveView:true,cursor:"crosshair"});
+  element(d,"style",".ca-native .ca-readout{font-variant-numeric:tabular-nums;color:#96e3da;margin-left:auto}.ca-native button:disabled{opacity:.5;cursor:default}.ca-native .ca-percent{width:58px;text-align:center;font-variant-numeric:tabular-nums}");
   const ref=element(bar,"input");ref.type="file";ref.accept="image/*";ref.style.display="none";
   const active=find(node,"Brush");
   const id=active&&value(source(active),"image");
   const original=button(bar,"当前立绘",()=>load(fileURL(api,id),"当前立绘"));
   button(bar,"选择参考图",()=>ref.click());
-  button(bar,"取消框选",()=>{rect=null;draw()});
   function menu(label,opts){
     const v=element(bar,"select");v.setAttribute("aria-label",label);
     for(const [key,name] of Object.entries(opts))v.add(new Option(name,key));
@@ -310,51 +368,99 @@ async function reversePrompt(node,api){
   answer.placeholder="反推结果可编辑，确认后才会写入 04。";
   answer.setAttribute("aria-label","反推结果");
   d.append(foot);
-  const g=cv.getContext("2d");
-  let img,rect,anchor,filename,busy=false,seq=0,x=0,y=0,k=1;
-  function draw(){
-    cv.width=cv.clientWidth;cv.height=cv.clientHeight;
-    if(!img)return;
-    k=.97*Math.min(cv.width/img.width,cv.height/img.height);
-    x=(cv.width-img.width*k)/2;y=(cv.height-img.height*k)/2;
-    g.drawImage(img,x,y,img.width*k,img.height*k);
+  let img,rect,drag,busy=false,seq=0;
+  const hint="滚轮围绕鼠标缩放 · 空格拖动或中键平移 · 拖框后可移动、拉边或拖角";
+  // Store the rectangle in source pixels. Only the view transform changes on zoom.
+  const draw=viewport(ui,0,0,(g,k,x,y)=>{
+    g.imageSmoothingEnabled=k<3;
+    g.drawImage(img,0,0);
+    percent.textContent=Math.round(k*100)+"%";
+    ui.view.local.disabled=clear.disabled=!rect||busy;
+    readout.textContent="整图  "+img.width+" × "+img.height+" px";
     if(rect){
-      const [a,b,w,h]=rect,px=x+a*k,py=y+b*k;
-      g.fillStyle="#090e1b99";g.beginPath();g.rect(0,0,cv.width,cv.height);
-      g.rect(px,py,w*k,h*k);g.fill("evenodd");
-      g.strokeStyle="#64f9eb";g.lineWidth=2;g.strokeRect(px,py,w*k,h*k);
+      const [a,b,w,h]=rect;
+      readout.textContent="选区  "+w+" × "+h+" px　X "+a+"　Y "+b;
+      g.fillStyle="#090e1b99";g.beginPath();g.rect(-x/k,-y/k,cv.width/k,cv.height/k);
+      g.rect(a,b,w,h);g.fill("evenodd");
+      g.strokeStyle="#64f9eb";g.lineWidth=1.6/k;g.strokeRect(a,b,w,h);
+      g.fillStyle="#c6fff8";g.strokeStyle="#144840";g.lineWidth=1/k;
+      for(const u of [a,a+w/2,a+w])for(const v of [b,b+h/2,b+h]){
+        if((u===a+w/2&&v===b+h/2)||(u===a+w/2&&w*k<30)||(v===b+h/2&&h*k<30))continue;
+        g.fillRect(u-3/k,v-3/k,6/k,6/k);g.strokeRect(u-3/k,v-3/k,6/k,6/k);
+      }
     }
-    if(!busy)msg.textContent=filename+"  ·  "+(rect?"只反推框内区域":"拖框反推局部，或直接反推整图");
+  },()=>{
+    if(!rect)return;
+    const [a,b,w,h]=rect;
+    return [a-w*.12,b-h*.12,w*1.24,h*1.24];
+  });
+  const percent=element(viewBar,"output");percent.className="ca-percent";
+  const pan=button(viewBar,"平移",()=>{
+    ui.pan=!ui.pan;
+    pan.classList.toggle("active",ui.pan);
+    pan.setAttribute("aria-pressed",String(ui.pan));
+    pan.textContent=ui.pan?"返回框选":"平移";
+    cv.style.cursor=ui.pan?"grab":"crosshair";
+  });
+  const clear=button(viewBar,"取消框选",()=>{rect=null;draw()});
+  const readout=element(viewBar,"output");readout.className="ca-readout";
+  const clamp=(v,max)=>Math.min(max,Math.max(0,Math.round(v)));
+  function hit([x,y]){
+    if(!rect)return "new";
+    const [a,b,w,h]=rect,t=7/ui.view.scale;
+    if(x<a-t||x>a+w+t||y<b-t||y>b+h+t)return "new";
+    const vx=x<=a+Math.min(t,w/3)?"w":x>=a+w-Math.min(t,w/3)?"e":"";
+    const vy=y<=b+Math.min(t,h/3)?"n":y>=b+h-Math.min(t,h/3)?"s":"";
+    return vy+vx||"move";
   }
-  const resize=new ResizeObserver(draw);resize.observe(cv);
-  d.addEventListener("close",()=>resize.disconnect());
-  const pos=e=>[Math.max(0,Math.min(img.width,Math.round((e.offsetX-x)/k))),
-                Math.max(0,Math.min(img.height,Math.round((e.offsetY-y)/k)))];
-  cv.onpointerdown=e=>{
-    if(!img||busy)return;
-    cv.setPointerCapture(e.pointerId);anchor=pos(e);rect=null;draw();
+  ui.hover=p=>{
+    const mode=hit(p);
+    cv.style.cursor=ui.pan?"grab":mode==="new"?"crosshair":mode==="move"?"move":mode+"-resize";
   };
-  cv.onpointermove=e=>{
-    if(!anchor)return;
-    const [a,b]=anchor,[r,t]=pos(e);
-    rect=[Math.min(a,r),Math.min(b,t),Math.abs(a-r),Math.abs(b-t)];draw();
+  ui.start=([x,y],e)=>{
+    if(!img||busy||e.button!==0)return;
+    drag={x,y,mode:hit([x,y]),before:rect};
+    msg.textContent=hint;
   };
-  cv.onlostpointercapture=()=>{
-    anchor=null;if(rect&&Math.min(...rect.slice(2))<6)rect=null;draw();
+  ui.move=([x,y])=>{
+    if(!drag)return;
+    const {mode,before}=drag,W=img.width,H=img.height;
+    const [a,b,w,h]=before||[0,0,0,0];
+    if(mode==="move"){
+      rect=[clamp(a+x-drag.x,W-w),clamp(b+y-drag.y,H-h),w,h];
+      return;
+    }
+    let x0=clamp(drag.x,W),y0=clamp(drag.y,H),x1=clamp(x,W),y1=clamp(y,H);
+    if(mode!=="new"){
+      x0=mode.includes("w")?clamp(a+x-drag.x,W):a;
+      x1=mode.includes("e")?clamp(a+w+x-drag.x,W):a+w;
+      y0=mode.includes("n")?clamp(b+y-drag.y,H):b;
+      y1=mode.includes("s")?clamp(b+h+y-drag.y,H):b+h;
+    }
+    rect=[Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0)];
+  };
+  ui.end=()=>{
+    if(drag&&rect&&Math.min(...rect.slice(2))<2)rect=drag.before;
+    drag=null;
   };
   function lock(v){
     busy=v;
     for(const el of bar.querySelectorAll("button,select"))el.disabled=v;
+    for(const el of viewBar.querySelectorAll("button"))el.disabled=!img;
+    ui.view.local.disabled=clear.disabled=!rect||busy;
     original.disabled=v||!id;run.disabled=v||!img;answer.disabled=v;
   }
   async function load(url,name){
     const token=++seq;
+    lock(true);
     try{
       const next=await image(url);
       if(next.width*next.height>25000000)throw Error("请使用 2500 万像素以内的参考图。");
       if(token!==seq||!d.open)return;
-      img=next;filename=name;rect=null;answer.value="";draw();
-    }catch(e){msg.textContent="读取图片失败，请另选参考图。"}
+      img=next;rect=drag=null;answer.value="";cv.setAttribute("aria-label",name);
+      if(ui.pan)pan.click();
+      ui.view.setSize(img.width,img.height);msg.textContent=hint;
+    }catch(e){msg.textContent="读取图片失败，请另选 2500 万像素以内的参考图。"}
     finally{if(token===seq)lock(false)}
   }
   ref.onchange=async()=>{
@@ -420,7 +526,7 @@ export function controls(node,name,app,api){
   if(name==="AtelierBrush"){
     const w=widget(node,"笔迹");
     if(w){w.type="hidden";w.hidden=true;w.computeSize=()=>[0,-4];if(w.inputEl)w.inputEl.style.display="none"}
-    btn("智能选区 · 点选 / 框选",()=>paint(node,api,true));
+    btn("智能选区 · 点选 / 框选 / 磁力套索",()=>paint(node,api,true));
     btn("画选区 · 取色 · 草图",()=>paint(node,api));
   }
   if(name==="AtelierPalette"){
