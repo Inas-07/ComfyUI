@@ -6,12 +6,14 @@ app.registerExtension({
   name: "CharacterAtelier.Native",
   setup() {
     // A link to an additional native workflow tab, only on explicit navigation.
-    if (new URLSearchParams(location.search).get("atelier") !== "01") return;
+    const choice = new URLSearchParams(location.search).get("atelier");
+    if (!["01", "xixi"].includes(choice)) return;
     setTimeout(async () => {
       try {
-        const name = "01_SDXL_Detail";
-        const res = await api.getUserData("workflows/Character_Atelier/" + name + ".json");
-        if (!res.ok) throw Error("请从工作流侧栏打开 Character_Atelier / " + name);
+        const name = choice === "xixi" ? "嘻嘻" : "01_SDXL_Detail";
+        const path = choice === "xixi" ? name : "Character_Atelier/" + name;
+        const res = await api.getUserData("workflows/" + path + ".json");
+        if (!res.ok) throw Error("请从工作流侧栏打开 " + path);
         await app.loadGraphData(await res.json(), true, true, name);
       } catch (error) {
         alert(error.message);

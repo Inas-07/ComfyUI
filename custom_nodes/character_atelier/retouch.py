@@ -232,11 +232,22 @@ class Settings(Base):
 def translate(text, tags):
     if len(text) > 600:
         raise ValueError("请将局部描述控制在 600 字以内。")
+    return run_qwen(dict(text=text, tags=tags))
+
+
+def run_qwen(payload):
     path = Path(folder_paths.models_dir)/"LLM"/QWEN
     if not path.is_file():
-        raise ValueError("中文转换需要本机 Qwen3.5 9B Q8 文件，也可直接输入英文。")
+        raise ValueError("需要本机 Qwen3.5 9B Q8 文件，也可直接输入英文。")
+    vision = "image" in payload
+    if vision:
+        projection = path.with_name("mmproj-" + QWEN.replace("Q8_0", "BF16"))
+        if not projection.is_file():
+            raise ValueError("请在 models/LLM 中放置与 Qwen3.5 9B 配套的 mmproj 文件。")
+        payload["projection"] = str(projection)
     free = torch.cuda.mem_get_info()[0] / 1024**3 if torch.cuda.is_available() else 0
-    payload = dict(text=text, tags=tags, path=str(path), layers=max(0, min(22, int((free-2.2)*3))))
+    reserve = 3.6 if vision else 2.2
+    payload.update(path=str(path), layers=max(0, min(22, int((free-reserve)*3))))
     # Keep llama's OpenMP libraries and transient model out of the ComfyUI process.
     with subprocess.Popen([sys.executable, "-s", "-X", "utf8", str(ROOT/"translate.py")],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -245,15 +256,16 @@ def translate(text, tags):
         try:
             request = json.dumps(payload)
             for _ in range(200):
-                mm.throw_exception_if_processing_interrupted()
+                if not vision:
+                    mm.throw_exception_if_processing_interrupted()
                 try:
                     data, err = p.communicate(request, timeout=1)
                     if p.returncode:
-                        raise RuntimeError("中文转换未完成，仍可直接填英文。"+err[-400:])
+                        raise RuntimeError("本机提示词转换未完成。"+err[-400:])
                     return json.loads(data.strip().splitlines()[-1])
                 except subprocess.TimeoutExpired:
                     request = None
-            raise RuntimeError("中文转换超时，请简化描述。")
+            raise RuntimeError("本机提示词转换超时。")
         finally:
             if p.poll() is None:
                 p.kill()
@@ -345,6 +357,19 @@ class Loader(Base):
         clip = nodes.CLIPLoader().load_clip("qwen_3_06b_base.safetensors", "stable_diffusion", "default")[0]
         vae = nodes.VAELoader().load_vae("qwen_image_vae.safetensors")[0]
         return model, clip, vae
+
+
+class ModelLoader(Loader):
+    """Keep the picker and the model actually loaded in sync, including API runs."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        return inp(模型=list(MODELS))
+
+    RETURN_TYPES = (*Loader.RETURN_TYPES, list(MODELS))
+    RETURN_NAMES = ("MODEL", "CLIP", "VAE", "所选模型")
+
+    def run(self, 模型):
+        return (*super().run(模型), 模型)
 
 
 def rect(edit, task):
@@ -471,7 +496,8 @@ class Save(nodes.SaveImage):
 
 NODES = [(Brush, "多层选区与草图"), (Palette, "远处取色与色卡"), (SkinBase, "新皮肤打底"),
          (SkinMatch, "新皮肤校色"), (Settings, "模型与修改幅度"), (Prompt, "中文转提示词"),
-         (Loader, "载入立绘模型"), (Prepare, "裁切与淡化旧部件"), (Restore, "还原局部尺寸"),
+         (Loader, "载入立绘模型"), (ModelLoader, "选择并载入 SDXL / Anima"),
+         (Prepare, "裁切与淡化旧部件"), (Restore, "还原局部尺寸"),
          (Composite, "锁定原图与透明度"), (Save, "成品对比与续修")]
 NODE_CLASS_MAPPINGS = {"Atelier"+c.__name__: c for c, _ in NODES}
 NODE_DISPLAY_NAME_MAPPINGS = {"Atelier"+c.__name__: "立绘 · "+n for c, n in NODES}
