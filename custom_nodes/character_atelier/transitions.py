@@ -1,0 +1,169 @@
+"""Reusable region geometry and masked appearance guidance for ordinary ComfyUI graphs."""
+import re
+import cv2
+import numpy as np
+import torch
+
+OUTER, INNER, BOTH, DIRECT = "主体外侧", "主体内侧", "边界两侧", "直接使用允许范围"
+PLAIN, SHADOW, HEM, PIPING = "仅局部提示词", "接触阴影", "折边", "滚边"
+
+
+def masks(*items):
+    arrays = []
+    for item in items:
+        if item is None:
+            arrays.append(None)
+            continue
+        value = item.detach().cpu().float().numpy()
+        if value.ndim == 2:
+            value = value[None]
+        if value.ndim != 3 or value.shape[0] == 0:
+            raise ValueError("蒙版应为 [批次, 高, 宽]。")
+        arrays.append(np.clip(value, 0, 1))
+    shape = arrays[0].shape[1:]
+    count = max(len(v) for v in arrays if v is not None)
+    for value in arrays:
+        if value is not None and (value.shape[1:] != shape or len(value) not in (1, count)):
+            raise ValueError("各蒙版必须同尺寸。单张蒙版可复用到整个批次。")
+    return [np.broadcast_to(v, (count, *shape)) if v is not None else None for v in arrays]
+
+
+def distance(binary):
+    return cv2.distanceTransform(binary.astype(np.uint8), cv2.DIST_L2, 5)
+
+
+def band(subject, allowed, side, width, fade, protected=None, limit=None):
+    gate = allowed.copy()
+    if protected is not None:
+        gate[protected > 0] = 0
+    if limit is not None:
+        gate *= limit
+    if side == DIRECT:
+        return gate
+    inside = subject >= .5
+    if not inside.any() or inside.all() or not gate.any():
+        return np.zeros_like(gate)
+    if side == OUTER:
+        gate[subject > 0] = 0
+        depth = distance(~inside)
+    elif side == INNER:
+        gate *= subject
+        depth = distance(inside)
+    elif side == BOTH:
+        depth = distance(inside) + distance(~inside)
+    else:
+        raise ValueError("无法识别衔接位置。")
+    # Feather inward, never expanding into disallowed or protected pixels.
+    if not fade:
+        return gate * (depth <= width)
+    v = np.clip((width+.5-depth)/min(width, fade), 0, 1)
+    return gate * v*v*(3-2*v)
+
+
+class BoundaryBand:
+    CATEGORY = "立绘 / 区域衔接"
+    FUNCTION = "run"
+    RETURN_TYPES = ("MASK",)
+    RETURN_NAMES = ("衔接区",)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{
+            "主体":("MASK",), "允许范围":("MASK",),
+            "位置":([OUTER, INNER, BOTH, DIRECT],),
+            "宽度":("INT",{"default":16,"min":1,"max":512}),
+            "羽化":("FLOAT",{"default":2.,"min":0.,"max":64.,"step":.5})},
+            "optional":{"保护区":("MASK",),"限定区":("MASK",)}}
+
+    def run(self, 主体, 允许范围, 位置, 宽度, 羽化, 保护区=None, 限定区=None):
+        subjects, allowed, protected, limit = masks(主体, 允许范围, 保护区, 限定区)
+        result = [band(s, allowed[i], 位置, 宽度, 羽化,
+                       None if protected is None else protected[i],
+                       None if limit is None else limit[i]) for i,s in enumerate(subjects)]
+        return (torch.from_numpy(np.stack(result)),)
+
+
+def projection(array, rect, target):
+    if rect is not None:
+        x,y,w,h = rect[:4]
+        if x<0 or y<0 or w<1 or h<1 or x+w>array.shape[1] or y+h>array.shape[0]:
+            raise ValueError("回贴位置超出衔接蒙版，请接入与原图同尺寸的蒙版。")
+        array = array[y:y+h, x:x+w]
+    elif array.shape != target:
+        raise ValueError("蒙版与引导图尺寸不一致。局部重绘请接入回贴位置。")
+    if array.shape == target:
+        return array
+    return cv2.resize(array, target[::-1], interpolation=cv2.INTER_LINEAR)
+
+
+def profile(shape, style, size):
+    # Signed distance yields continuous contours even on curved boundaries.
+    # The guide modulates the existing material instead of painting a fixed color.
+    inside = shape >= .5
+    if not inside.any() or inside.all():
+        return np.zeros_like(shape)
+    signed = distance(~inside) - distance(inside)
+    signed -= np.sign(signed)*.5
+    u = np.abs(cv2.GaussianBlur(signed, (0,0), max(.75, size*.22)))/size
+    def stripe(center, spread):
+        return np.exp(-.5*((u-center)/spread)**2)
+    shadow = -.32 * stripe(0, .24)
+    if style == SHADOW:
+        return -.24 * np.exp(-u)
+    if style == HEM:
+        return shadow + .09*stripe(.49,.21) - .18*stripe(1,.14) + .055*stripe(1.25,.24)
+    if style == PIPING:
+        return shadow + .14*stripe(.34,.16) - .22*stripe(.85,.21)
+    return np.zeros_like(shape)
+
+
+class RegionGuide:
+    CATEGORY = BoundaryBand.CATEGORY
+    FUNCTION = "run"
+    RETURN_TYPES = ("IMAGE","CONDITIONING","MASK")
+    RETURN_NAMES = ("引导图","正向","对齐选区")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{
+            "图像":("IMAGE",), "区域":("MASK",), "正向":("CONDITIONING",), "clip":("CLIP",),
+            "局部描述":("STRING",{"default":"","multiline":True,"dynamicPrompts":False}),
+            "描述强度":("FLOAT",{"default":1.,"min":0.,"max":5.,"step":.05}),
+            "边缘形态":([PLAIN, SHADOW, HEM, PIPING],),
+            "细节宽度":("FLOAT",{"default":5.,"min":1.,"max":48.,"step":.5}),
+            "形态强度":("FLOAT",{"default":.65,"min":0.,"max":1.,"step":.05})},
+            "optional":{"参考轮廓":("MASK",), "回贴位置":("ATELIER_RECT",)}}
+
+    def run(self, 图像, 区域, 正向, clip, 局部描述, 描述强度, 边缘形态, 细节宽度, 形态强度,
+            参考轮廓=None, 回贴位置=None):
+        target = tuple(图像.shape[1:3])
+        regions, outlines = masks(区域, 参考轮廓)
+        if len(regions) not in (1,len(图像)):
+            raise ValueError("区域蒙版数量与图像批次不匹配。")
+        projected = np.stack([projection(m, 回贴位置, target) for m in regions])
+        aligned = torch.from_numpy(projected)
+        if not projected.any():
+            return 图像, 正向, aligned
+        output = 图像
+        if 边缘形态 != PLAIN and 形态强度:
+            if outlines is None:
+                outlines = regions
+            delta = np.stack([projection(profile(m, 边缘形态, 细节宽度), 回贴位置, target) for m in outlines])
+            gain = torch.from_numpy(delta*projected*形态强度).to(图像)[...,None]
+            output = 图像.clone()
+            output[...,:3] = (图像[...,:3]*(1+gain)).clamp(0,1)
+        text = 局部描述.strip()
+        if text and 描述强度:
+            import nodes
+            if re.search(r"[\u3400-\u9fff]", text):
+                from .retouch import translate
+                text = translate(text, True).strip()
+            if not text:
+                raise ValueError("局部描述翻译为空，请修改描述。")
+            cond = nodes.CLIPTextEncode().encode(clip, text)[0]
+            local = nodes.ConditioningSetMask().append(cond, aligned, "default", 描述强度)[0]
+            正向 = 正向 + local
+        return output, 正向, aligned
+
+
+NODES = [(BoundaryBand, "边界选区 · 内外侧与保护"), (RegionGuide, "局部引导 · 材质与边缘")]

@@ -186,7 +186,8 @@ class SkinBase(Base):
         if not torch.any(新皮肤):
             return (原图,)
         src = byte(原图)
-        return (tensor(guide(src, mask8(新皮肤, src.shape), 三色值, 类型 == "去薄袜")),)
+        return (tensor(guide(src, mask8(新皮肤, src.shape), 三色值, 类型 == "去薄袜",
+                             join=类型 == "补画皮肤")),)
 
 
 class SkinMatch(Base):
@@ -204,7 +205,8 @@ class SkinMatch(Base):
         if 回贴前.shape != 皮肤底色.shape:
             raise ValueError("校色图和底色图大小需要一致。")
         rgb = byte(回贴前)
-        return (tensor(correct(rgb, byte(皮肤底色), mask8(新皮肤, rgb.shape), 三色值, 类型 == "去薄袜", 强度)),)
+        return (tensor(correct(rgb, byte(皮肤底色), mask8(新皮肤, rgb.shape), 三色值, 类型 == "去薄袜", 强度,
+                               join=类型 == "补画皮肤")),)
 
 
 def recipe(task):

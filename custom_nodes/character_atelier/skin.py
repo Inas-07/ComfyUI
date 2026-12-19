@@ -74,11 +74,79 @@ class Tone:
         return y + c*(1-np.clip((y-self.bright)/(255-min(self.bright, 254)), 0, 1))
 
 
-def guide(rgb, mask, text, sheer):
+def _contact(rgb, mask, tone):
+    """Find a continuous patch of nearby skin outside the orange mask."""
+    if not mask.any():
+        return None
+    x, y, w, h = cv2.boundingRect(mask)
+    x0, y0 = max(0, x-32), max(0, y-32)
+    box = np.s_[y0:y+h+32, x0:x+w+32]
+    inside = mask[box] > 0
+    pixels = rgb[box].astype(np.float32)
+    light = luma(pixels)
+    r, g, b = pixels.transpose(2, 0, 1)
+    # Avoid propagating a white shirt, dark ink or a saturated accessory.
+    u, v = r-g, g-b
+    swatches = tone.c.astype(np.float32)
+    dev = np.full(light.shape, np.inf, dtype=np.float32)
+    for red, green, blue in swatches:
+        np.minimum(dev, (u-(red-green))**2+(v-(green-blue))**2, out=dev)
+    sample = (~inside & (light > max(24, tone.dark-48)) & (light < 253) &
+              (u >= 5) & (r-b >= 6) & (v > -12) & (v < u*.95+8) & (dev < 20**2))
+    # Require a real contact arc, not a single stray pixel or a remote swatch.
+    valid = sample & (cv2.boxFilter(sample.astype(np.float32), -1, (5,5)) >= .44)
+    band = cv2.dilate(valid.astype(np.uint8), np.ones((5,5),np.uint8)) > 0
+    if not np.any(inside & band):
+        return None
+    # A second, isolated island may be close enough to borrow colors across
+    # intervening material. Only extend light on islands that touch skin.
+    count, islands, stats, _ = cv2.connectedComponentsWithStats(inside.astype(np.uint8))
+    contacts = np.bincount(islands[inside & band], minlength=count)
+    connected = contacts >= np.maximum(18, .18*stats[:,2:4].max(axis=1))
+    if not connected.any():
+        return None
+    near, labels = cv2.distanceTransformWithLabels(
+        (~valid).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    # Estimate the garment side separately. The contact itself casts no shadow.
+    fabric = ~inside & (near > 4)
+    away = cv2.distanceTransform((~fabric).astype(np.uint8), cv2.DIST_L2, 5)
+    near[inside & ~connected[islands]] = 100
+    return box, inside, valid, near, labels, away
+
+
+def _extend_light(rgb, mask, tone):
+    contact = _contact(rgb, mask, tone)
+    if contact is None:
+        return None
+    box, inside, valid, near, labels, away = contact
+    pixels = rgb[box].astype(np.float32)
+    # Average only observed skin. Smooth more as the extrapolation travels
+    # farther, so individual highlights cannot turn into long streaks.
+    def blur(a, radius):
+        return cv2.GaussianBlur(a, (0,0), radius)
+    colors = blur(pixels*valid[...,None], 1.65) / np.maximum(
+        blur(valid.astype(np.float32), 1.65)[...,None], 1e-6)
+    lookup = np.zeros((int(labels.max())+1,3), np.float32)
+    lookup[labels[valid]] = colors[valid]
+    adjacent = lookup[labels]
+    light = luma(adjacent)
+    broad = np.clip((near-1)/22, 0, 1)
+    smooth = blur(light, 2.2)*(1-broad) + blur(light, 10)*broad
+    falloff = 17*(1-np.exp(-near/42)) + 14*np.exp(-away/5)
+    guided = tone.rgb(smooth-falloff)
+    # Use the actual adjacent RGB at the join, including colored lighting.
+    weight = np.exp(-np.maximum(near-1,0)/4)[...,None]
+    guided += (adjacent-guided)*weight
+    strength = np.clip((88-near)/38, 0, 1)
+    return box, inside, guided, strength
+
+
+def guide(rgb, mask, text, sheer, join=False):
     # Work only within the target. Remote samples must never enlarge the crop.
     if not mask.any():
         return rgb
     tone = Tone(text)
+    extension = _extend_light(rgb, mask, tone) if join and not sheer else None
     x, y, w, h = cv2.boundingRect(mask)
     dst, m = rgb[y:y+h, x:x+w], mask[y:y+h, x:x+w]
     if w > h:
@@ -130,10 +198,15 @@ def guide(rgb, mask, text, sheer):
         else:
             v = tone.mid+5-26*(2*(col-l+.5)/(b-l+1)-1)**2-38*edge[j, col]
         dst[j, col] = np.clip(np.rint(tone.rgb(v)), 0, 255)
+    if extension is not None:
+        box, inside, guided, strength = extension
+        region = rgb[box]
+        values = region[inside] + (guided[inside]-region[inside])*strength[inside,None]
+        region[inside] = np.clip(np.rint(values), 0, 255)
     return rgb
 
 
-def correct(img, ref, mask, text, sheer, strength):
+def correct(img, ref, mask, text, sheer, strength, join=False):
     active = mask > 0
     if not active.any() or not strength:
         return img
@@ -153,5 +226,22 @@ def correct(img, ref, mask, text, sheer, strength):
     y += np.clip(quant(d), -36, 36) if len(d) else 0
     mapped = tone.rgb(.57*base+.43*y if sheer else y)
     c += (mapped-c)*f[:, None]*(.96 if sheer else .94)*strength
+    if join and not sheer:
+        contact = _contact(ref, mask, tone)
+        if contact is not None:
+            box, inside, _, near, _, away = contact
+            # Suppress a generated seam next to intact skin. Farther in, keep
+            # the generated detail and only steer its low-frequency color.
+            edge = np.exp(-np.maximum(near[inside]-1,0)/4.5)
+            gate = np.clip((88-near[inside])/38, 0, 1)*np.clip(away[inside]/4, 0, 1)
+            guide_rgb = ref[active].astype(np.float32)
+            weight = np.zeros(inside.shape,np.float32)
+            weight[inside] = f
+            residual = np.zeros((*inside.shape,3),np.float32)
+            residual[inside] = (guide_rgb-c)*f[:,None]
+            mean = cv2.GaussianBlur(residual, (0,0), 6) / np.maximum(
+                cv2.GaussianBlur(weight, (0,0), 6)[...,None], .01)
+            c += mean[inside]*(strength*.78*gate*f)[:,None]
+            c += (guide_rgb-c)*(strength*edge*gate)[:,None]
     img[active] = np.clip(np.rint(c), 0, 255)
     return img
