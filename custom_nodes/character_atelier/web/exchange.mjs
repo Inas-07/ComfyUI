@@ -1,4 +1,5 @@
-const workflows={folds:"褶皱控制",xixi:"嘻嘻"};
+// Keep the inbox key stable across the workflow rename.
+const workflows={folds:"褶皱控制",xixi:"molotov"};
 const inbox=key=>"/userdata/"+encodeURIComponent("character_atelier/inbox/"+key+".json");
 const ofType=(graph,type)=>graph?._nodes.find(n=>n.type===type);
 const kind=graph=>ofType(graph,"AtelierFoldCanvas")?"folds":"xixi";
@@ -51,7 +52,8 @@ export function exchangeControls({node,app,api,btn,onResult,element,button,panel
   const view=im=>fileURL(api,im.filename,im.type,im.subfolder);
   async function send(im,dest,open){
     if(!im||!["output","temp"].includes(im.type))throw Error("请先选择本次运行生成的成品。");
-    const graph=open?await api.getUserData("workflows/"+workflows[dest]+".json"):null;
+    let graph=open?await api.getUserData("workflows/"+workflows[dest]+".json"):null;
+    if(graph?.status===404&&dest==="xixi")graph=await api.getUserData("workflows/嘻嘻.json");
     if(open&&!graph.ok)throw Error("找不到目标工作流，请在工作流根目录保留 "+workflows[dest]+".json");
     const src=await fetch(view(im));if(!src.ok)throw Error("找不到选中的成品，请重新运行。");
     const form=new FormData(),file="Atelier_"+crypto.randomUUID()+".png";

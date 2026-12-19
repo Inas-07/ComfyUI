@@ -40,7 +40,7 @@ export async function maskStore(api,id,folds=false){
   return {key,save,read};
 }
 
-export async function restoreMask(node,api,source,value,set,manual=false,switched=false){
+export async function restoreMask(node,api,source,value,set,manual=false,switched=false,syncPalette){
   const id=value(source(node),"image");
   if(!id)return;
   const original=value(node,"笔迹"),scheme=value(node,"方案");
@@ -71,5 +71,6 @@ export async function restoreMask(node,api,source,value,set,manual=false,switche
     return;
   }
   set(node,"笔迹",JSON.stringify(selected));set(node,"方案","自己画选区");
+  syncPalette?.(node,selected);
   if(manual)alert(selected===draft?"已恢复草稿。确认后在画笔窗口点「应用到节点」。":"已恢复本图的蒙版和草图。");
 }
