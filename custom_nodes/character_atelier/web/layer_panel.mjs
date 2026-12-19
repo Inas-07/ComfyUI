@@ -21,11 +21,7 @@ const css=`
 .ca-native .am-inspect span{overflow:hidden;text-overflow:ellipsis}
 .ca-native.am-peeking .am-inspect b{color:#a0f6fb;border-color:#378e9a;background:#163b44}
 .ca-native.am-peeking .am-inspect span{color:#fff;font-weight:bold}
-.ca-native.am-peeking :is(button,select,input){pointer-events:none;opacity:.55}
-.ca-native.am-peeking .am-pane canvas{cursor:crosshair!important;outline:2px solid #61c5cd}
-.ca-native.am-peeking footer span{display:none}
-.ca-native.am-peeking footer:before{content:"只读预览 · 松开任一键返回编辑";margin-right:auto;color:#9ceaf2}
-.ca-native.am-peeking .ca-smart output{visibility:hidden}
+.ca-native.am-peeking .am-pane canvas{outline:2px solid #61c5cd}
 .ca-native .am-pane canvas{height:clamp(245px,100vh - 336px,740px);cursor:crosshair}
 .ca-native .am-pane nav{margin:0 0 9px;gap:6px}
 .ca-native .am-pane nav button,.ca-native .am-pane nav select{padding:5px 9px}
@@ -157,6 +153,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
     green.remember.disabled=!green.text;
   }
   function changed(l){
+    peek?.invalidate(l);
     renderCard(l);
     if(l===green)updateTone();
     l.refresh();schedule();
@@ -249,10 +246,12 @@ export async function editLayers(node,api,helpers,startSmart=false){
     }
     const refresh=l.refresh=viewport(u,w,h,(g,k)=>{
       g.drawImage(img,0,0);
-      if(active!==l)return;
-      if(peek?.active){peek.draw(g);return}
-      if(!overlay)return;
-      if(!l.picker?.replace)l.draw(g);
+      if(active!==l||!overlay)return;
+      const replace=l.picker?.replace;
+      if(peek?.active){
+        peek.draw(g,replace?l:null);
+        if(!replace&&l.ink)g.drawImage(l.ink,0,0);
+      }else if(!replace)l.draw(g);
       l.picker?.draw(g,k);
       if(!tip||!["画笔","橡皮","草图"].includes(mode))return;
       const [x,y]=tip,erase=(stroke?.kind||mode)==="橡皮";
@@ -299,13 +298,17 @@ export async function editLayers(node,api,helpers,startSmart=false){
         if(s.op==="remove")status(l.title+"  ·  已擦除选区内的内容，其他图层保持不变");
         return true;
       }});
+    function paintSegment(s){
+      l.render(s);
+      peek?.invalidate(l,s);
+    }
     u.start=(p,e)=>{
       cv.focus({preventScroll:true});overlay=true;
       if(l.picker.active){l.picker.start(p,e);return}
       if(e.button!==0&&e.button!==2)return;
       tip=p;
       stroke={kind:e.button===2?"橡皮":mode,pts:[p,[p[0]+.01,p[1]]],size:l.size,color:color.value};
-      if(stroke.kind!=="领带"&&stroke.kind!=="绳索")l.render(stroke);
+      if(stroke.kind!=="领带"&&stroke.kind!=="绳索")paintSegment(stroke);
     };
     u.hover=(p,e)=>{if(l.picker.active)return l.picker.hover(p,e);tip=p;return true};
     u.leave=()=>{tip=null;return true};
@@ -313,8 +316,9 @@ export async function editLayers(node,api,helpers,startSmart=false){
       if(l.picker.active){l.picker.move(p,e);return}
       if(!stroke)return;
       tip=p;stroke.pts.push(p);
-      if(["领带","绳索"].includes(stroke.kind)){l.replay();l.render(stroke)}
-      else l.render({...stroke,pts:stroke.pts.slice(-2)});
+      if(["领带","绳索"].includes(stroke.kind)){
+        l.replay();l.render(stroke);peek?.invalidate(l);
+      }else paintSegment({...stroke,pts:stroke.pts.slice(-2)});
     };
     u.end=()=>{
       if(l.picker.active){l.picker.end();return}
@@ -330,7 +334,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
   layers.forEach(create);updateTone();
   const legend=element(aside,"small","点缩略图切换图层。滚轮缩放，空格拖动。画笔模式下右键擦除。");
   if(single)legend.textContent="单独输出当前蒙版，可接其他工作流。";
-  else peek=layerPeek({d,head,layers,current:()=>active,original,element,restoreTip:p=>{tip=p}});
+  else peek=layerPeek({d,head,layers,current:()=>active,element});
   select(layers[0]);
   for(const layer of layers)layer.tool("画笔");
   if(startSmart)active.tool("智能选区");

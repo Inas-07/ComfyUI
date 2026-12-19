@@ -239,7 +239,7 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   cv.ondblclick=e=>{if(magnetic&&e.button===0)lasso.close(e.altKey)};
   d.addEventListener("keydown",e=>{
     if(regular&&mask&&e.key==="Escape"){e.preventDefault();clear();return}
-    if(layer&&on&&mask&&e.key==="Delete"&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&
+    if(layer&&on&&mask&&e.key==="Delete"&&(!e.ctrlKey||d.closest(".am-peeking"))&&!e.altKey&&!e.metaKey&&
         !e.target.closest("input,select,textarea,[contenteditable]")){
       e.preventDefault();
       if(!e.repeat)erase();

@@ -4,7 +4,7 @@ import {edgeRegions} from "../web/edge_regions.mjs";
 import {MaskLayer,scopeFor,splitPixel} from "../web/mask_layers.mjs";
 import {maskStore,restoreMask} from "../web/mask_store.mjs";
 import {dragRect} from "../web/selection.mjs";
-import {stripeLayer,describeCoverage} from "../web/layer_peek.mjs";
+import {stripeLayer,paintCoverage} from "../web/layer_peek.mjs";
 
 test("drag selections normalize direction, clip to image bounds and constrain both axes",()=>{
   assert.deepEqual(dragRect([42,31],[2,1],60,40),[2,1,40,30]);
@@ -26,10 +26,29 @@ test("every overlap shows all and only its own colors with equal stripe widths",
     for(let i=0;i<3;i++)assert.equal(counts[i],selected.includes(i)?36/selected.length:0);
   }
   assert.equal(stripeLayer(0,0,0),undefined);
-  assert.match(describeCoverage(3,255),/橙色新皮肤优先/);
-  assert.match(describeCoverage(7,255),/红色重绘.*橙色新皮肤.*绿色保护优先/);
-  assert.match(describeCoverage(5,249),/红色重绘优先/);
-  assert.match(describeCoverage(7,0),/透明背景受保护/);
+});
+
+test("incremental stripe edits refresh both sides of the outline and clear erased pixels",()=>{
+  const w=41,h=27,bits=new Uint8Array(w*h).fill(3);
+  const out=new Uint8ClampedArray(w*h*4),whole=[0,0,w,h];
+  paintCoverage(bits,out,w,h,whole);
+  function apply(box,value){
+    const [l,t,r,b]=box;
+    for(let y=t;y<b;y++)bits.fill(value,y*w+l,y*w+r);
+    const updated=paintCoverage(bits,out,w,h,box);
+    const reference=new Uint8ClampedArray(out.length);
+    paintCoverage(bits,reference,w,h,whole);
+    assert.deepEqual(out,reference);
+    return updated;
+  }
+  assert.deepEqual(apply([10,8,17,15],7),[9,7,9,9]);
+  assert.equal(out[4*(10*w+9)+3],240);
+  apply([10,8,17,15],3);
+  assert.equal(out[4*(10*w+9)+3],217);
+  assert.deepEqual(apply([0,0,4,5],1),[0,0,5,6]);
+  assert.equal(out[3],152);
+  assert.deepEqual(apply([38,22,w,h],0),[37,21,4,6]);
+  assert.deepEqual([...out.slice(-4)],[0,0,0,0]);
 });
 
 function flood(bytes,seeds,box=null){
