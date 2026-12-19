@@ -1,4 +1,5 @@
 import {workflows,openLibrary,service} from "./versions.mjs";
+import {registerInputImage} from "./handoff_inputs.mjs";
 const inbox=key=>"/userdata/"+encodeURIComponent("character_atelier/inbox/"+key+".json");
 const ofType=(graph,type)=>graph?._nodes.find(n=>n.type===type);
 const kind=graph=>ofType(graph,"AtelierFoldCanvas")?"folds":"xixi";
@@ -66,7 +67,7 @@ export function exchangeControls({node,app,api,btn,onResult,fileURL,widget,set,s
     if(!w)throw Error("请将原图连接到加载图像节点。");
     if(w.value===name){alert("已是这张图。");return}
     if(!confirm("接收 "+from+"？将替换当前输入并切换到对应选区，原文件保留。"))return;
-    const opts=w.options.values;if(Array.isArray(opts)&&!opts.includes(name))opts.push(name);
+    registerInputImage(w,name);
     set(brush,"笔迹","");set(brush,"方案","自己画选区");set(input,"image",name);
     node.caRun=null;node.caOutput=null;
   });

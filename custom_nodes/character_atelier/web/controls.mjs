@@ -5,6 +5,7 @@ import {maskStore,restoreMask} from "./mask_store.mjs";
 import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
 import {exchangeControls,seedControls} from "./exchange.mjs";
 import {archiveCurrent,service} from "./versions.mjs";
+import {registerInputImage} from "./handoff_inputs.mjs";
 import {editLayers} from "./layer_panel.mjs";
 import {standalone,stamp,scopeFor} from "./mask_layers.mjs";
 
@@ -449,8 +450,7 @@ async function visual(node,api){
       name=(await u.json()).name;
     }
     const src=source(brush);
-    const opts=widget(src,"image").options.values;
-    if(Array.isArray(opts)&&!opts.includes(name))opts.push(name);
+    registerInputImage(widget(src,"image"),name);
     set(src,"image",name);set(brush,"笔迹","");set(brush,"方案","自己画选区");
     const p=find(node,"Prompt"),t=find(node,"Palette"),s=find(node,"Settings");
     set(p,"目标描述","");set(p,"额外排除","");set(p,"内容","跟随示例");set(p,"使用方式","自动识别中英文");

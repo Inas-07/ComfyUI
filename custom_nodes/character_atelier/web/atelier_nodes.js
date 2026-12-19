@@ -2,11 +2,14 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { controls, bindImageMasks } from "./controls.mjs";
 import { installVersionGuard } from "./versions.mjs";
+import { syncInputImages } from "./handoff_inputs.mjs";
 
 app.registerExtension({
   name: "CharacterAtelier.Native",
-  afterConfigureGraph(){
-    bindImageMasks(app.graph,api);
+  async afterConfigureGraph(){
+    const graph=app.rootGraph||app.graph;
+    bindImageMasks(graph,api);
+    await syncInputImages(graph,api);
   },
   setup() {
     installVersionGuard(app,api);
