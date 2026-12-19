@@ -94,16 +94,35 @@ export function magneticLasso(img,view,radius,changed){
     ctx.drawImage(img,-x,-y);
     return ctx.getImageData(0,0,width,height).data;
   });
+  return vertexPath(img,view,changed,{edges,radius});
+}
+
+export function polygonLasso(img,view,changed){
+  return vertexPath(img,view,changed,null);
+}
+
+// Both tools share closure, undo and rasterization. Polygon vertices come
+// exclusively from clicks; even the closing edge is a straight segment.
+function vertexPath(img,view,changed,magnet){
+  const w=img.width,h=img.height;
   let pins=[],parts=[],ghost=[],cursor,down,origin,closed=false;
   const clip=([x,y])=>[Math.max(0,Math.min(w,x)),Math.max(0,Math.min(h,y))];
   // A strong edge can move the first anchor several pixels from the mouse.
   // Let users return to either the visible pin or the original click.
   const nearStart=p=>pins.length>=3&&Math.min(distance(p,pins[0]),distance(p,origin))<=Math.min(16,10/view.scale);
   const step=()=>Math.min(36,Math.max(4,22/view.scale));
+  function canClose(){
+    if(pins.length<3)return false;
+    if(magnet)return true;
+    const [[x,y],[a,b]]=pins;
+    return pins.some(([u,v])=>Math.abs((a-x)*(v-y)-(b-y)*(u-x))>1e-6);
+  }
+  function segment(a,b,free){
+    return magnet&&!free?magnet.edges.trace(a,b,magnet.radius()):[b];
+  }
   function preview(p,free){
-    const r=free?0:radius();
-    cursor=nearStart(p)?pins[0]:edges.snap(p,r);
-    ghost=pins.length?edges.trace(pins.at(-1),cursor,r):[];
+    cursor=nearStart(p)?pins[0]:magnet&&!free?magnet.edges.snap(p,magnet.radius()):p;
+    ghost=pins.length?segment(pins.at(-1),cursor,free):[];
   }
   function pin(){
     if(pins.length&&distance(pins.at(-1),cursor)<.65)return;
@@ -111,8 +130,8 @@ export function magneticLasso(img,view,radius,changed){
     pins.push(cursor);ghost=[];changed();
   }
   function close(free=false){
-    if(closed||pins.length<3)return;
-    const path=[pins[0],...parts.flat(),...edges.trace(pins.at(-1),pins[0],free?0:radius())];
+    if(closed||!canClose())return;
+    const path=magnet?[pins[0],...parts.flat(),...segment(pins.at(-1),pins[0],free)]:pins;
     let x=w,y=h,right=0,bottom=0;
     for(const [a,b] of path){
       x=Math.min(x,Math.floor(a));y=Math.min(y,Math.floor(b));
@@ -141,7 +160,7 @@ export function magneticLasso(img,view,radius,changed){
       cursor=null;ghost=[];return true;
     }
     p=clip(p);preview(p,e.altKey);
-    if(!pins.length||nearStart(p))return true;
+    if(!magnet||!pins.length||nearStart(p))return true;
     const d=distance(pins.at(-1),p);
     // Hovering can follow a detected edge. In flat areas require a click or drag.
     if(d>=step()&&(drag||(!e.altKey&&d<step()*2&&cursor!==p)))pin();
@@ -150,6 +169,7 @@ export function magneticLasso(img,view,radius,changed){
   return {
     clear,undo,close,
     get count(){return pins.length},
+    get canClose(){return canClose()&&!closed},
     get closed(){return closed},
     get focus(){
       if(!pins.length)return;
@@ -160,8 +180,9 @@ export function magneticLasso(img,view,radius,changed){
     },
     start(p,e){
       if(e.button===2){undo();return}
-      if(closed||e.button!==0||p[0]<0||p[1]<0||p[0]>=w||p[1]>=h)return;
+      if(closed||e.button!==0||p[0]<0||p[1]<0||p[0]>w||p[1]>h)return;
       if(nearStart(p)){close(e.altKey);return}
+      if(!magnet&&pins.length===2&&distance(p,pins[0])<.65)return;
       if(!pins.length)origin=p;
       down={free:e.altKey};preview(p,e.altKey);pin();
     },
@@ -171,7 +192,7 @@ export function magneticLasso(img,view,radius,changed){
       down.free=e.altKey;down.last=clip(p);follow(p,e,true);
     },
     end(){
-      if(down?.last){
+      if(magnet&&down?.last){
         if(nearStart(down.last))close(down.free);
         else if(cursor&&distance(cursor,pins.at(-1))>=2)pin();
       }
@@ -187,6 +208,10 @@ export function magneticLasso(img,view,radius,changed){
         g.lineWidth=1.7/k;g.strokeStyle=live?"#ffe69a":"#55f1ea";g.stroke();
       }
       if(pins.length){
+        if(!magnet&&pins.length>=2&&cursor&&!nearStart(cursor)){
+          g.save();g.beginPath();g.moveTo(...cursor);g.lineTo(...pins[0]);
+          g.setLineDash([5/k,5/k]);g.strokeStyle="#bcf4ff";g.lineWidth=1.25/k;g.stroke();g.restore();
+        }
         line([pins[0],...parts.flat()],false);
         if(ghost.length)line([pins.at(-1),...ghost],true);
       }

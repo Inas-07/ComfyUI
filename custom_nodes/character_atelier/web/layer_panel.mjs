@@ -265,7 +265,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
     const tools={};
     const tool=name=>{
       if(name==="橡皮"&&l.picker.marked){
-        if(!l.picker.erase())status(l.mode==="磁力套索"?"请先闭合有效的套索，再擦除。":"请等待或重新选取有效的青色区域。",true);
+        if(!l.picker.erase())status(["磁力套索","多边形"].includes(l.mode)?"请先闭合"+l.mode+"，再擦除。":"请等待或重新选取有效的青色区域。",true);
         return;
       }
       if(l.picker.marked&&name!==l.mode){status("先采纳、擦除当前选区或重选。",true);return}
@@ -284,6 +284,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
       refresh();
     };
     for(const name of l.tools)tools[name]=button(bar,name,()=>tool(name));
+    tools["多边形"].title="逐点单击，直线连接。点回起点、双击或按 Enter 闭合。";
     tools["橡皮"].title="有青色预览时，一次擦除选区内的本层内容。未选区时可手动涂擦。";
     const color=element(bar,"input");color.type="color";color.value="#252333";color.title="草图和绳索颜色";
     const size=element(bar,"input"),diameter=element(bar,"label");

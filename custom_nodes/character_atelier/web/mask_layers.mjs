@@ -52,7 +52,7 @@ export class MaskLayer{
   constructor(w,h,index,title,hint){
     Object.assign(this,{w,h,index,title,hint,role:roles[index],color:palette[index]});
     this.mask=canvas(w,h);this.history=[];this.future=[];this.size=index===2?12:16;
-    this.tools=["画笔","橡皮","矩形","椭圆","智能选区","磁力套索","移动"];
+    this.tools=["画笔","橡皮","矩形","椭圆","多边形","智能选区","磁力套索","移动"];
   }
   load(data,version){
     const g=ctx(this.mask);

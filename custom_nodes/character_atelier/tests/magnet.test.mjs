@@ -1,6 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {edgeTracer} from "../web/magnet.mjs";
+import {edgeTracer,polygonLasso} from "../web/magnet.mjs";
+
+test("a polygon only adds vertices on clicks, ignoring drag samples and hover",()=>{
+  const tool=polygonLasso({width:400,height:240},{scale:1},()=>{});
+  const left={button:0},right={button:2};
+  tool.start([22,15],left);
+  tool.move([112,85],left);tool.move([220,36],left);tool.end();
+  tool.hover([129,72],left);
+  assert.equal(tool.count,1);
+  for(const p of [[102,15],[202,15]]){
+    tool.start(p,left);tool.end();
+  }
+  assert.equal(tool.count,3);
+  assert.equal(tool.canClose,false);
+  tool.close();
+  assert.equal(tool.closed,false);
+  tool.start([202,130],left);tool.end();
+  assert.equal(tool.count,4);
+  assert.equal(tool.canClose,true);
+  tool.start([202,130],right);tool.end();
+  assert.equal(tool.canClose,false);
+  tool.clear();
+  assert.equal(tool.count,0);
+});
 
 function fixture(pixel){
   return edgeTracer(400,240,(x,y,w,h)=>{
