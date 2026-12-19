@@ -61,7 +61,7 @@ def inp(**values):
 def picture(path, mode, shape=None):
     with Image.open(path) as im:
         if shape and (im.height, im.width) != shape:
-            raise ValueError("笔迹与原图尺寸不同，请点「画选区」重新画。")
+            raise ValueError("笔迹与原图尺寸不同，请重新打开蒙版编辑器。")
         if im.width*im.height > 25000000:
             raise ValueError("请使用 2500 万像素以内的立绘。")
         return np.array(im.convert(mode))
@@ -101,7 +101,7 @@ class Brush(Base):
         ink = None
         if key != "custom":
             if hashlib.sha256(rgb.tobytes()).hexdigest() != "dea6c3ccb1754e909209d0dc0af0ad68bc265c012eb4cfd7adfad35fa337ff5f":
-                raise ValueError("示例选区仅匹配随附立绘。换图后点「画选区」保存，或选「使用右键蒙版」。")
+                raise ValueError("示例选区仅匹配随附立绘。换图后点「分层编辑」保存，或选「使用右键蒙版」。")
             file = "tie" if key == "soft" else key
             m = picture(ART/(file+".png"), "RGB", size)
             ink = picture(ART/(file+"-ink.png"), "RGBA", size)
@@ -112,7 +112,7 @@ class Brush(Base):
             m[..., 0] = mask8(右键蒙版, size)
         else:
             if not 笔迹:
-                raise ValueError("点「画选区」，在角色上涂出需要修改的地方并应用。")
+                raise ValueError("请在选区节点打开编辑器，涂出需要修改的地方并应用。")
             payload = json.loads(笔迹)
             link = (graph or {}).get(str(uid), {}).get("inputs", {}).get("原图")
             source = graph.get(str(link[0]), {}).get("inputs", {}).get("image") if link else None
@@ -124,10 +124,16 @@ class Brush(Base):
             if payload.get("base") in TASKS:
                 key = "draw_"+payload["base"]
         edit, skin, ref = [v.copy() for v in cv2.split(m)]
+        # The editor stores three independent channels. Orange needs generation
+        # permission even if the user has never drawn in the red channel.
+        edit = np.maximum(edit, skin)
         ref[alpha < 250] = 0
         edit[ref > 0] = 0
         edit[alpha == 0] = 0
         skin = np.minimum(skin, edit)
+        if ink is not None:
+            # A drawing in red must not replace the orange base or green reference.
+            ink[(skin > 0) | (ref > 0), 3] = 0
         if np.count_nonzero(edit >= 128) < 4:
             raise ValueError("请画出有效范围。绿色区域和透明背景会被锁定。")
         viz = rgb.copy()

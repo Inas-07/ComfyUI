@@ -1,4 +1,5 @@
 import {magneticLasso} from "./magnet.mjs";
+import {edgeRegions} from "./edge_regions.mjs";
 
 // All coordinates are original image pixels until the bounded preview is made.
 function canvas(w,h){
@@ -50,29 +51,7 @@ function paddedMask(img,c,[x,y,w,h],pad){
   return {mask,x:x-pad,y:y-pad};
 }
 
-export function paintSelection(s,layers,palette){
-  const {mask,x,y,op,target}=s;
-  if(op==="replace"){
-    // Keep the user's protected color samples, including remote ones.
-    for(const i of [0,1,3])layers[i].getContext("2d").clearRect(0,0,layers[i].width,layers[i].height);
-  }
-  for(const i of op==="remove"?[0,1,3]:target==="skin"?[0,1]:[0]){
-    const g=layers[i].getContext("2d");
-    g.save();
-    if(op==="remove"){
-      g.globalCompositeOperation="destination-out";
-      g.drawImage(mask,x,y);
-    }else{
-      const color=canvas(mask.width,mask.height),brush=color.getContext("2d");
-      brush.drawImage(mask,0,0);brush.globalCompositeOperation="source-in";
-      brush.fillStyle=palette[i];brush.fillRect(0,0,mask.width,mask.height);
-      g.drawImage(color,x,y);
-    }
-    g.restore();
-  }
-}
-
-export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing}){
+export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing,layer}){
   const {d,cv,bar}=ui,w=img.width,h=img.height;
   const strip=element(d,"nav");bar.after(strip);
   strip.className="ca-smart";strip.style.display="none";
@@ -84,7 +63,11 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   };
   const op=select("选区操作",{replace:"替换选区",add:"追加选区",remove:"减去选区"});
   if(hasDrawing)op.value="add";
-  const target=select("写入图层",{edit:"修改 · 红",skin:"新皮肤 · 橙"});
+  const engine=select("分块方式",{edge:"按边缘分块",sam:"SAM 轮廓"});
+  if(!layer)engine.value="sam";
+  const tolerance=element(strip,"label"),level=element(tolerance,"input"),threshold=element(tolerance,"b");
+  Object.assign(level,{type:"range",min:3,max:75,value:22});
+  level.setAttribute("aria-label","边缘容差");
   const polarity=select("标记类型",{add:"＋ 保留",remove:"− 排除"});
   const choice=select("候选遮罩",{0:"候选 1",1:"候选 2",2:"候选 3"});
   const range=element(strip,"label"),magnet=element(range,"input"),radiusText=element(range,"b");
@@ -105,11 +88,13 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
     if(shape)update();else sync();
   });
   function sync(){
+    tolerance.style.display=magnetic||engine.value!=="edge"?"none":"";
+    threshold.textContent=" 容差 "+level.value;
     number.textContent=" 外扩 "+slider.value+" px";
     radiusText.textContent=" 吸附 "+magnet.value+" px";
     finish.disabled=lasso.count<3||lasso.closed;
     accept.disabled=!mask;back.disabled=magnetic?!lasso.count:!points.length&&!box;
-    choice.disabled=!channels;target.disabled=op.value==="remove";
+    choice.disabled=!channels;
     if(magnetic&&!lasso.closed)info.textContent=(lasso.count?lasso.count+" 个锚点 · ":"")+
       "单击起点，沿边移动或按住拖动 · 单击加点，右键撤点 · Alt 暂停吸附 · 双击或 Enter 闭合";
   }
@@ -121,7 +106,9 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   function activate(tool){
     const wasMagnetic=magnetic;
     magnetic=tool==="磁力套索";on=magnetic||tool==="智能选区";
-    if(wasMagnetic!==magnetic)slider.value=magnetic?0:2;
+    if(wasMagnetic!==magnetic)slider.value=magnetic||layer?0:2;
+    engine.style.display=magnetic?"none":"";
+    if(layer&&!wasMagnetic&&!magnetic)slider.value=0;
     range.style.display=finish.style.display=magnetic?"":"none";
     polarity.style.display=choice.style.display=magnetic?"none":"";
     back.textContent=magnetic?"撤回锚点":"撤回点";
@@ -144,12 +131,15 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
     sync();refresh();
   }
   magnet.oninput=sync;
+  engine.onchange=()=>{sync();if(points.length||box)predict()};
+  level.oninput=sync;
+  level.onchange=()=>{if(points.length||box)predict()};
   slider.oninput=choice.onchange=op.onchange=update;
   function take(){
     if(pending)throw Error("智能选区正在计算，请稍候。");
     if(magnetic&&!mask)throw Error("请先闭合套索，或点「重选」放弃这条路径。");
     if(!mask)throw Error("请先点选或框选目标，或点「重选」清除标记。");
-    commit({kind:"智能",...mask,target:target.value,op:op.value});
+    commit({kind:"智能",...mask,op:op.value});
     if(op.value==="replace")op.value="add";
     clear();info.textContent="选区已采纳。可继续点选、手动修边，最后点「应用到节点」。";
   }
@@ -165,13 +155,20 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
     const token=++rev;req?.abort();req=new AbortController();
     const {signal}=req;
     pending=true;mask=channels=null;choice.value="0";
-    info.textContent="正在本机识别轮廓… 首次加载需要一些时间。";sync();refresh();
+    info.textContent=engine.value==="edge"?"按像素边缘分块…":"正在本机识别轮廓… 首次加载需要一些时间。";sync();refresh();
     try{
       crop=region(w,h,box);
       const [x,y,cw,ch]=crop,view=preview(img,crop);
       const sx=view.width/cw,sy=view.height/ch;
       const coords=(a,b)=>[Math.min(view.width-1,Math.round((a-x)*sx)),Math.min(view.height-1,Math.round((b-y)*sy))];
       const hints={points:points.map(([a,b,z])=>[...coords(a,b),z]),box:box?[...coords(box[0],box[1]),...coords(box[2],box[3])]:null};
+      if(engine.value==="edge"){
+        const g=view.getContext("2d");g.clearRect(0,0,view.width,view.height);
+        g.drawImage(img,x,y,cw,ch,0,0,view.width,view.height);
+        const data=g.getImageData(0,0,view.width,view.height);
+        channels=new ImageData(edgeRegions(data.data,view.width,view.height,hints.points,hints.box,+level.value),view.width,view.height);
+        update();return;
+      }
       const body=await png(view);
       if(token!==rev)return;
       const r=await api.fetchApi("/character_atelier/segment",{method:"POST",signal,body,

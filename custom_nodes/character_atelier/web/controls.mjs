@@ -1,12 +1,11 @@
-import {drawCord} from "./cord.mjs";
-import {necktie} from "./tie.mjs";
-import {readPalette} from "./skin.mjs";
-import {formatPalette,validTones,suggestSamples,skinPanel,memoryKey} from "./skin_match.mjs";
-import {smartPicker,paintSelection,preview,png} from "./selection.mjs";
+import {validTones,memoryKey} from "./skin_match.mjs";
+import {smartPicker,preview,png} from "./selection.mjs";
 import {captionControls,encodeOptions} from "./caption.mjs";
 import {maskStore,restoreMask} from "./mask_store.mjs";
 import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
 import {exchangeControls,seedControls} from "./exchange.mjs";
+import {editLayers} from "./layer_panel.mjs";
+import {standalone,stamp,scopeFor} from "./mask_layers.mjs";
 
 const widget=(n,k)=>n?.widgets?.find(w=>w.name===k);
 const value=(n,k)=>widget(n,k)?.value;
@@ -160,6 +159,7 @@ function bounds(layer){
 function pack(layers,w,h) {
   const c=asCanvas(w,h),g=ctx(c),m=g.createImageData(w,h);
   layers.forEach((v,n)=>{
+    if(!v)return;
     const d=ctx(v).getImageData(0,0,w,h).data;
     for(let i=0;i<w*h;i++)m.data[4*i+n]=d[4*i+3]
   });
@@ -167,21 +167,22 @@ function pack(layers,w,h) {
   g.putImageData(m,0,0);return c.toDataURL().split(",")[1]
 }
 async function paint(node,api,auto=false){
-  const folds=node.type==="AtelierFoldCanvas";
+  if(node.type!=="AtelierFoldCanvas")return editLayers(node,api,{panel,viewport,element,button,bounds,pack,source,value,widget,set,find,
+    image,fileURL,presets,syncPalette},auto);
   const id=value(source(node),"image");
   if(!id)throw Error("请连接到加载图像节点并选好原图。");
   const img=await image(fileURL(api,id)),w=img.width,h=img.height;
   if(w*h>25000000)throw Error("请使用 2500 万像素以内的立绘。");
   let base=presets[value(node,"方案")],mode="修改",overlay=true,stroke,stack=[];
   let store=null;
-  try{store=await maskStore(api,id,folds)}catch(e){console.warn(e.message)}
+  try{store=await maskStore(api,id,true)}catch(e){console.warn(e.message)}
   const data=value(node,"笔迹"),blank=()=>asCanvas(w,h);
   const layers=[blank(),blank(),blank(),blank()], [area,skin,ref,ink]=layers;
   const palette=["#ff374f","#ffa822","#06aa86"];
   const saved=layers.map(blank);
-  let src,sk,savedMoves=[],moves=[],savedMatch;
-  const warp=folds?warpEditor(img):null;
-  if(folds&&value(node,"方案")==="白袖示例"&&id==="Atelier_character.png"){
+  let src,sk,savedMoves=[],moves=[];
+  const warp=warpEditor(img);
+  if(value(node,"方案")==="白袖示例"&&id==="Atelier_character.png"){
     savedMoves=await sleeveDemo(img,saved[0],saved[3]);
   }else if(base&&id==="Atelier_character.png"){
     const file=base==="soft"?"tie":base;
@@ -189,7 +190,7 @@ async function paint(node,api,auto=false){
     sk=new URL("./presets/"+file+"-ink.png",import.meta.url).href
   }else if(!base&&data&&value(node,"方案")==="自己画选区"&&JSON.parse(data).id===id&&
       (!store||!JSON.parse(data).key||JSON.parse(data).key===store.key)){
-    const prev=JSON.parse(data);base=prev.base;savedMoves=prev.moves||[];savedMatch=prev.skinMatch;
+    const prev=JSON.parse(data);base=prev.base;savedMoves=prev.moves||[];
     src="data:image/png;base64,"+prev.m;
     if(prev.ink)sk="data:image/png;base64,"+prev.ink
   }else base="";
@@ -202,81 +203,42 @@ async function paint(node,api,auto=false){
     }
     if(sk)ctx(saved[3]).drawImage(await image(sk),0,0)
   }
-  const toneNode=folds?null:find(node,"Palette");
-  const initialTone=value(toneNode,"保存值")||"";
-  const initialSource=folds?"off":value(toneNode,"来源")==="使用保存值"?"saved":
-    savedMatch?.source==="auto"?"auto":bounds(saved[2])?"manual":"idle";
-  let sourceMode=initialSource,tone=initialTone,skinUI,tipRef=false,manualTones="",sampleError="",hasSkin=false;
-  let pixels;
-  function imagePixels(){
-    if(!pixels){
-      const c=ctx(blank());c.drawImage(img,0,0);
-      pixels=c.getImageData(0,0,w,h).data;
-    }
-    return pixels;
-  }
-  const clearRef=()=>ctx(ref).clearRect(0,0,w,h);
   function pen(s){
     const {kind,pts,size,color}=s;
-    if(kind==="自动取色"){clearRef();sourceMode="auto";return}
-    if(kind==="使用记忆肤色"){sourceMode="saved";tone=s.tones;return}
-    if(kind==="清除参考"){clearRef();sourceMode="idle";return}
-    if(kind==="取肤色"){
-      if(sourceMode==="auto")clearRef();
-      sourceMode="manual";
-    }
-    if(!folds&&sourceMode==="idle"&&(kind==="新皮肤"||(s.target==="skin"&&s.op!=="remove")))sourceMode="auto";
     if(kind==="推移"){moves.push(displacement(s,w,h));return}
     if(kind==="重置推移"){moves=[];return}
     if(kind==="清除草图"){ctx(ink).clearRect(0,0,w,h);return}
     if(kind==="清空"||s.op==="replace")moves=[];
-    if(kind==="智能"){paintSelection(s,layers,palette);return}
-    if(kind==="清空"){
-      layers.forEach(c=>ctx(c).clearRect(0,0,w,h));
-      if(sourceMode!=="saved")sourceMode="idle";
+    if(kind==="智能"){
+      stamp(area,s.mask,s.x,s.y,s.op,palette[0]);
+      if(s.op==="replace")ctx(ink).clearRect(0,0,w,h);
+      if(s.op==="remove")stamp(ink,s.mask,s.x,s.y,s.op,palette[0]);
       return;
     }
-    if(kind==="领带"){necktie(s,area,ink);return}
-    if(kind==="绳索"){drawCord(area,ink,pts,size,color);return}
-    for(const n of ({"橡皮":[0,1,2,3],"修改":[0],"新皮肤":[0,1],"取肤色":[2],"草图":folds?[3]:[0,3]})[kind]){
+    if(kind==="清空"){
+      layers.forEach(c=>ctx(c).clearRect(0,0,w,h));
+      return;
+    }
+    for(const n of ({"橡皮":[0,3],"修改":[0],"草图":[3]})[kind]){
       const g=ctx(layers[n]);g.save();if(kind==="橡皮")g.globalCompositeOperation="destination-out";
       g.lineJoin=g.lineCap="round";g.lineWidth=size;g.strokeStyle=palette[n]||color;
       g.beginPath();g.moveTo(...pts[0]);for(const p of pts)g.lineTo(...p);g.stroke();g.restore()
     }
   }
   const replay=()=>{
-    sourceMode=initialSource;tone=initialTone;
     moves=savedMoves.slice();
     layers.forEach((v,i)=>{ctx(v).clearRect(0,0,w,h);ctx(v).drawImage(saved[i],0,0)});
     stack.forEach(pen);
     if(mode==="推移")warp.rebuild(moves);
-    if(folds)return;
-    hasSkin=!!bounds(skin);sampleError="";manualTones="";
-    if(sourceMode==="auto"){
-      clearRef();
-      const pick=suggestSamples(imagePixels(),w,h,ctx(area).getImageData(0,0,w,h).data);
-      if(pick){
-        const g=ctx(ref);g.fillStyle=palette[2];
-        for(const {x,y} of pick.samples)g.fillRect(x,y,pick.step,pick.step);
-        manualTones=formatPalette(pick.tones);
-      }else sampleError="没有可靠样本，请右键在原图脸部或手部取色，或使用记忆肤色。";
-    }else if(sourceMode==="manual"){
-      const r=ctx(ref).getImageData(0,0,w,h).data,m=new Uint8Array(w*h);
-      for(let i=0;i<m.length;i++)m[i]=r[4*i+3];
-      try{manualTones=formatPalette(readPalette(imagePixels(),m))}
-      catch(e){sampleError=e.message}
-    }else if(sourceMode==="saved"&&!validTones(tone)){
-      sampleError="已保存的肤色无效，请重新取色。";
-    }
   };
   replay();
-  const ui=panel(folds?"衣物编辑 · 红色选区　草图引导　推移原褶":"画选区 · 红色修改　橙色新皮肤　绿色取色并锁定"),{bar,foot,msg,d}=ui;
+  const ui=panel("衣物编辑 · 红色选区　草图引导　推移原褶"),{bar,foot,msg,d}=ui;
   const persistence=element(ui.head,"small");
   persistence.style.color="#85d9ce";
   ui.head.querySelector("button").before(persistence);
   persistence.textContent=store?"按原图自动保存":"存储不可用 · 请另存工作流";
   let smart,tip=null;
-  const showTip=()=>mode==="修改"||mode==="橡皮"||mode==="肤色匹配"||mode==="推移"||(folds&&mode==="草图");
+  const showTip=()=>["修改","橡皮","推移","草图"].includes(mode);
   function brushPreview(g,k){
     if(!tip||!showTip())return;
     const erase=mode==="橡皮",diameter=stroke?.size??Number(size.value);
@@ -287,7 +249,7 @@ async function paint(node,api,auto=false){
     g.beginPath();g.arc(x,y,diameter/2,0,Math.PI*2);
     if(stroke){g.fillStyle=erase?"rgba(45,219,247,.10)":"rgba(255,193,50,.10)";g.fill()}
     g.lineWidth=3.2/k;g.strokeStyle="#101323";g.stroke();
-    g.lineWidth=1.6/k;g.strokeStyle=mode==="肤色匹配"?(tipRef?"#4ff4ad":"#ffab32"):erase?"#78faff":"#ffef8a";g.stroke();
+    g.lineWidth=1.6/k;g.strokeStyle=erase?"#78faff":"#ffef8a";g.stroke();
     g.beginPath();g.moveTo(x-4/k,y);g.lineTo(x+4/k,y);
     if(!erase){g.moveTo(x,y-4/k);g.lineTo(x,y+4/k)}
     g.lineWidth=3.2/k;g.strokeStyle="#101323";g.stroke();
@@ -302,7 +264,7 @@ async function paint(node,api,auto=false){
     g.drawImage(img,0,0);if(!overlay){brushPreview(g,k);return}
     for(const layer of layers){
       if(smart?.replace&&layer!==ref)continue;
-      g.globalAlpha=layer===ink?1:(folds&&mode==="草图"?.16:.57);g.drawImage(layer,0,0)
+      g.globalAlpha=layer===ink?1:(mode==="草图"?.16:.57);g.drawImage(layer,0,0)
     }
     smart?.draw(g,k);
     brushPreview(g,k);
@@ -315,65 +277,40 @@ async function paint(node,api,auto=false){
     return box;
   });
   const tools={};
-  const modes=folds?["智能选区","磁力套索","修改","草图","推移","橡皮","移动"]:
-    ["智能选区","磁力套索","修改","肤色匹配","草图","领带","绳索","橡皮","移动"];
+  const modes=["智能选区","磁力套索","修改","草图","推移","橡皮","移动"];
   for(const name of modes){
     tools[name]=button(bar,name,()=>{
       if(smart.active&&name===mode)return;
       if(smart.active&&smart.marked)smart.take();
       mode=name;ui.pan=name==="移动";overlay=true;tip=null;
       smart.activate(mode);
-      skinUI?.show(mode==="肤色匹配");
-      if(mode==="肤色匹配")ui.cv.style.height="min(57vh, max(280px, 100vh - 348px))";
       if(showTip())ui.cv.style.cursor=ui.cursor="none";
       for(const [key,b] of Object.entries(tools))b.classList.toggle("active",key===mode);
-      if(mode==="领带")size.value=Math.round(Math.min(w,h)/36);
-      if(mode==="绳索"){size.value=8;color.value="#bb1931"}
-      if(mode==="肤色匹配"){size.value=12;tipRef=false}
-      if(folds&&mode==="草图"){size.value=3;color.value="#6f6b86"}
-      if(folds&&mode==="修改")size.value=16;
+      if(mode==="草图"){size.value=3;color.value="#6f6b86"}
+      if(mode==="修改")size.value=16;
       if(mode==="推移"){size.value=100;warp.rebuild(moves)}
       for(const el of [color,size,px])el.style.display=smart.active?"none":"";
-      if((folds&&mode!=="草图")||mode==="肤色匹配")color.style.display="none";
+      if(mode!=="草图")color.style.display="none";
       size.oninput();status();refresh()
     })
   }
-  const color=element(bar,"input");color.type="color";color.value="#252333";color.title="草图和绳索颜色";
-  const size=element(bar,"input");Object.assign(size,{type:"range",min:1,max:180,value:16});
-  if(folds)size.max=420;
+  const color=element(bar,"input");color.type="color";color.value="#252333";color.title="草图颜色";
+  const size=element(bar,"input");Object.assign(size,{type:"range",min:1,max:420,value:16});
   const px=element(bar,"label");size.oninput=()=>px.textContent=size.value+" px";size.oninput();
   const status=()=>{
     if(mode==="磁力套索"){
       msg.textContent="滚轮缩放 · 空格拖动平移 · Backspace 撤点 · Esc 放弃当前路径";
       return;
     }
-    if(folds){
-      msg.textContent=mode==="推移"?"拖动旧折痕 · 圆圈为影响直径 · 预览强度 1 · 最终只回贴红区 · 已推移 "+moves.length+" 次":
-        "红色涂衣料，草图画方向。推移独立保存，原图 / 选区可看原画。";
-      return;
-    }
-    const text=sourceMode==="saved"?tone:manualTones;
-    const label={manual:"手动取色 · 绿色区域已锁定",auto:"自动取色 · 请检查绿色样本，右键可替换",
-      saved:"使用已记忆的肤色",idle:"画橙色区域后自动取色，也可右键先选参考。"}[sourceMode];
-    const problem=sampleError||(hasSkin&&!text?"新皮肤缺少参考，请用「肤色匹配」取色。":"");
-    skinUI?.update(text,problem||label,!!bounds(ref));
-    if(mode==="肤色匹配"){
-      msg.textContent="右键或 Shift + 左键取色 · 绿色优先保护 · 橙色已包含修改权限";
-      return;
-    }
-    msg.textContent=showTip()?"圆圈为当前笔刷范围 · 黄圈添加，青圈擦除 · 滚轮缩放 · 空格拖动平移":"滚轮缩放 · 空格拖动 · 领带从结向下拖 · 橡皮擦除所有层";
-    if(problem)msg.textContent=problem;
-    else if(text)msg.textContent=label+"  "+text;
+    msg.textContent=mode==="推移"?"拖动旧折痕 · 圆圈为影响直径 · 预览强度 1 · 最终只回贴红区 · 已推移 "+moves.length+" 次":
+      "红色涂衣料，草图画方向。推移独立保存，原图 / 选区可看原画。";
   };
   let timer,finished=false,epoch=0;
   function record(){
     const box=bounds(area);
     if(!box)return;
     const reset=stack.findLastIndex(s=>s.kind==="清空"||s.op==="replace");
-    const active=stack.slice(reset+1);
-    const task=(reset<0&&base)||(active.some(s=>s.kind==="领带")?"tie":active.some(s=>s.kind==="绳索")?"wrap":"");
-    const skinMatch=sourceMode==="saved"?{source:sourceMode,tones:tone}:{source:sourceMode};
-    return {id,base:task,box,m:pack([area,skin,ref],w,h),ink:bounds(ink)?ink.toDataURL().split(",")[1]:"",...(folds?{moves}:{skinMatch})};
+    return {id,base:reset<0?base:"",box,m:pack([area,skin,ref],w,h),ink:bounds(ink)?ink.toDataURL().split(",")[1]:"",moves};
   }
   async function saveDraft(){
     clearTimeout(timer);timer=null;
@@ -393,61 +330,37 @@ async function paint(node,api,auto=false){
   }
   d.addEventListener("close",()=>{if(timer&&!finished)saveDraft()});
   const update=()=>{replay();status();refresh();scheduleDraft()};
-  if(!folds){
-    skinUI=skinPanel({ui,element,button,focusRef:()=>ui.view.fit(bounds(ref)),act:kind=>{
-      if(kind==="记住肤色"){
-        const text=sourceMode==="saved"?tone:manualTones;
-        if(!validTones(text))throw Error("请先取色。");
-        localStorage.setItem(memoryKey,text);msg.textContent="已记住三色值，下次可点「使用记忆肤色」。";return;
-      }
-      const tones=localStorage.getItem(memoryKey)||initialTone;
-      if(kind==="使用记忆肤色"&&!validTones(tones))throw Error("还没有保存的肤色，请先取色并记住。");
-      stack.push({kind,tones});update();
-    }});
-    ui.cv.addEventListener("contextmenu",e=>{if(mode==="肤色匹配")e.preventDefault()});
-  }
   smart=smartPicker({ui,img,api,refresh,button,element,hasDrawing:!!src&&value(node,"方案")==="自己画选区",
     commit:s=>{stack.push(s);update()}});
-  if(folds)d.querySelector('.ca-smart [aria-label="写入图层"]').style.display="none";
   const undo=()=>{if(smart.active&&smart.marked){smart.undo();return}stack.pop();update()};
   button(foot,"原图 / 选区",()=>{overlay=!overlay;refresh()});button(foot,"撤销",undo);
-  for(const kind of (folds?["清除草图","重置推移","清空"]:["清空"]))button(foot,kind,()=>{
+  for(const kind of ["清除草图","重置推移","清空"])button(foot,kind,()=>{
     if(kind==="清空")smart.clear();stack.push({kind});update()
   });
   d.addEventListener("keydown",e=>{if(e.ctrlKey&&e.key==="z"){e.preventDefault();undo()}});
   ui.start=(p,e)=>{overlay=true;if(smart.active){smart.start(p,e);return}
-    if(e.button!==0&&!(mode==="肤色匹配"&&e.button===2))return;
-    tipRef=mode==="肤色匹配"&&skinUI.reference(e);
-    const kind=mode==="肤色匹配"?(tipRef?"取肤色":"新皮肤"):mode;
+    if(e.button!==0)return;
     tip=p;
-    stroke={kind,pts:[p,[p[0]+.01,p[1]]],size:+size.value,color:color.value};
+    stroke={kind:mode,pts:[p,[p[0]+.01,p[1]]],size:+size.value,color:color.value};
     stack.push(stroke);if(mode!=="推移")pen(stroke)};
   ui.hover=(p,e)=>{
     if(!showTip())return smart.hover(p,e);
-    tipRef=mode==="肤色匹配"&&skinUI.reference(e);
     tip=p;return true;
   };
   ui.leave=()=>{const visible=showTip()&&!!tip;tip=null;return visible};
   ui.move=(p,e)=>{if(smart.active){smart.move(p,e);return}if(!stroke)return;stroke.pts.push(p);
     tip=p;
     if(mode==="推移")return;
-    if(mode==="领带")replay();
-    else pen({...stroke,kind:mode==="绳索"?"草图":stroke.kind,pts:stroke.pts.slice(-2)})};
+    pen({...stroke,pts:stroke.pts.slice(-2)})};
   ui.end=()=>{if(smart.active){smart.end();return}
     if(stroke?.kind==="推移"){
       const [x,y,r,b]=displacement(stroke,w,h);
       if(Math.hypot(x-r,y-b)<.5||moves.length>=160)stack.pop();
     }
-    if(stroke?.kind==="领带"&&stroke.pts.at(-1)[1]-stroke.pts[0][1]<stroke.size)stack.pop();
     stroke=null;update()};
   button(foot,"应用到节点",async b=>{
     if(smart.active&&smart.marked)smart.take();
     if(id!==value(source(node),"image"))throw Error("底图已经切换，请重新打开编辑器。");
-    const missing=hasSkin&&sourceMode==="idle";
-    const invalid=sampleError&&(hasSkin||sourceMode!=="auto");
-    if(!folds&&(missing||invalid)){
-      tools["肤色匹配"].click();throw Error(sampleError||"请自动取色、右键取色或使用记忆肤色。");
-    }
     if(!stack.length&&(src||savedMoves.length)&&value(node,"方案")!=="自己画选区"){d.close();return}
     let applied=record();
     if(!applied)throw Error("请先画出修改区域。");
@@ -455,13 +368,12 @@ async function paint(node,api,auto=false){
     b.disabled=true;ui.cv.style.pointerEvents="none";
     persistence.textContent="正在保存本图蒙版…";
     try{
-      store=store||await maskStore(api,id,folds);
+      store=store||await maskStore(api,id,true);
       applied=await store.save(applied);
     }catch(e){
       alert("本图独立保存失败，仍将应用到节点。请另存工作流以保留选区。");
     }
     set(node,"笔迹",JSON.stringify(applied));set(node,"方案","自己画选区");
-    if(toneNode)syncPalette(node,applied);
     d.close()
   },"primary");
   tools[auto?"智能选区":"修改"].click()
@@ -716,12 +628,20 @@ async function promptOnly(node,api){
 export function controls(node,name,app,api){
   const btn=(text,fn)=>{const b=node.addWidget("button",text,null,async()=>{try{await fn()}catch(e){alert(e.message)}},{serialize:false});b.serialize=false};
   const onResult=run=>{const original=node.onExecuted;node.onExecuted=function(data){original?.call(this,data);run(data)}};
-  if(name==="AtelierBrush"||name==="AtelierFoldCanvas"){
+  if(name==="AtelierBrush"||name==="AtelierFoldCanvas"||standalone[name]){
     const w=widget(node,"笔迹");
     if(w){w.type="hidden";w.hidden=true;w.computeSize=()=>[0,-4];if(w.inputEl)w.inputEl.style.display="none"}
+    const fold=name==="AtelierFoldCanvas";
+    if(!fold)btn(standalone[name]?"编辑独立蒙版":"分层编辑 · 红 / 橙 / 绿",()=>paint(node,api));
     btn("智能选区 · 点选 / 框选 / 磁力套索",()=>paint(node,api,true));
-    btn(name==="AtelierFoldCanvas"?"画选区 · 草图 · 推移":"画选区 · 肤色匹配 · 草图",()=>paint(node,api));
-    btn("恢复本图蒙版 / 草稿",()=>restoreMask(node,api,source,value,set,true,false,syncPalette));
+    if(fold)btn("画选区 · 草图 · 推移",()=>paint(node,api));
+    btn("恢复本图蒙版 / 草稿",()=>restoreFor(node,api,true,false));
+    const connection=node.onConnectionsChange;
+    node.onConnectionsChange=function(...args){
+      const result=connection?.apply(this,args);
+      if(args[0]===1&&args[2])queueMicrotask(()=>bindMask(this,api));
+      return result;
+    };
   }
   if(name==="AtelierPalette"){
     onResult(d=>node.caTone=d.tones?.[0]);
@@ -751,29 +671,49 @@ export function controls(node,name,app,api){
   if(name==="AtelierSeedList")seedControls(node,btn,onResult,value,set);
 }
 
-export function bindImageMasks(graph,api){
-  for(const n of graph?._nodes||[]){
-    if(!["AtelierBrush","AtelierFoldCanvas"].includes(n.type))continue;
-    const image=widget(source(n),"image");
-    if(!image||image.atelierMaskHook)continue;
-    const scheme=widget(n,"方案"),onScheme=scheme.callback;
+function restoreFor(n,api,manual,changed){
+  return restoreMask(n,api,source,value,set,manual,changed,n.type==="AtelierBrush"?syncPalette:null,scopeFor(n.type));
+}
+
+// One LoadImage can feed several independent mask nodes. On a switch, discover
+// the current connections instead of retaining removed nodes in the callback.
+const bindings=new WeakMap();
+function bindMask(n,api){
+  if(!n.graph)return;
+  const image=widget(source(n),"image"),scheme=widget(n,"方案");
+  if(!image||!scheme||bindings.get(n)===image)return;
+  const restore=(target,changed)=>restoreFor(target,api,false,changed)
+    .catch(e=>console.warn("本图蒙版未恢复",e.message));
+  if(!bindings.has(n)){
+    const onScheme=scheme.callback;
     scheme.callback=function(...args){
       n.properties.restoreImageMask=scheme.value==="自己画选区";
       return onScheme?.apply(this,args);
     };
-    const original=image.callback;
+  }
+  const switched=bindings.has(n);
+  bindings.set(n,image);
+  if(!image.atelierMaskHook){
+    const original=image.callback,graph=n.graph;
     let last=image.value;
-    const restore=changed=>restoreMask(n,api,source,value,set,false,changed,syncPalette)
-      .catch(e=>console.warn("本图蒙版未恢复",e.message));
     image.atelierMaskHook=true;
     image.callback=function(...args){
       const result=original?.apply(this,args);
       if(last!==image.value){
         last=image.value;
-        queueMicrotask(()=>restore(true));
+        queueMicrotask(()=>{
+          for(const target of graph._nodes)
+            if(bindings.get(target)===image&&widget(source(target),"image")===image)restore(target,true);
+        });
       }
       return result;
     };
-    restore(false);
+  }
+  restore(n,switched);
+}
+
+export function bindImageMasks(graph,api){
+  for(const n of graph?._nodes||[]){
+    if(["AtelierBrush","AtelierFoldCanvas"].includes(n.type)||standalone[n.type])bindMask(n,api);
   }
 }
