@@ -187,13 +187,13 @@ export async function editLayers(node,api,helpers,startSmart=false){
     l.refresh();schedule();
     status(l.title+(l===seam?"  ·  只保留红区内、橙区外且未被绿色保护的部分":"  ·  已更新"));
   }
-  function autoReference(){
+  function autoReference(zoomToSample=true){
     if(green.picker.marked){
       status("先采纳绿色选区或点「重选」，再自动取色。",true);return false;
     }
     try{
       green.sample(original(),red,orange);
-      changed(green);green.ui.view.fit(green.box);
+      changed(green);if(zoomToSample)green.ui.view.fit(green.box);
       status("已避开红橙区域。请检查自动选中的颜色是否来自皮肤。");
       return true;
     }catch(e){status(e.message,true);return false}
@@ -203,12 +203,15 @@ export async function editLayers(node,api,helpers,startSmart=false){
     if(active?.picker.marked){
       status("请先采纳或擦除当前选区，也可点「重选」取消预览。",true);return;
     }
+    const view=active?.ui.view.capture();
     for(const v of layers){
       v.ui.d.hidden=v!==l;v.card.setAttribute("aria-selected",String(v===l));
     }
     active=l;tip=stroke=null;overlay=true;
-    mode=l.mode;l.ui.d.focus({preventScroll:true});l.refresh();
+    mode=l.mode;l.ui.d.focus({preventScroll:true});
     status(single?"当前工作区独立保存":l===seam?"蓝色仅引导红区内的衔接细节 · 在 C04b 填写提示词":"仅编辑当前图层 · 运行优先级为绿色保护、橙色新皮肤、红色重绘");
+    if(view)l.ui.view.restore(view);
+    else l.refresh();
   }
   function buildOptions(l,opts){
     if(l===seam){
@@ -230,7 +233,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
       },"primary");
       element(opts,"small","修改数值后点重算 · 只用红色在橙区外的部分");
     }else if(l===green){
-      button(opts,"智能肤色匹配",autoReference,"primary");
+      button(opts,"智能肤色匹配",()=>autoReference(),"primary");
       green.remember=button(opts,"记住肤色",()=>{
         if(!green.text)throw Error("请先取色。");
         localStorage.setItem(memoryKey,green.text);status("三档肤色已记住。");
@@ -407,7 +410,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
     if(green?.error){select(green);throw Error(green.error)}
     if(orange?.box&&green&&!green.text){
       select(green);
-      if(!autoReference())return;
+      if(!autoReference(false))return;
       status("已自动取色，请检查绿色样本，再点「应用到节点」。");return;
     }
     if(guide){

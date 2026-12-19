@@ -88,7 +88,21 @@ function viewport(ui,width,height,draw,focus) {
   const local=button(viewBar,ui.focusLabel||"局部",()=>fit(focus()));
   button(viewBar,"−",()=>zoom(.8));button(viewBar,"＋",()=>zoom(1.25));
   button(viewBar,"1:1",()=>zoom(1/k));
-  ui.view={local,fit,get scale(){return k},setSize(w,h){width=w;height=h;drag=null;fit()}};
+  ui.view={
+    local,fit,get scale(){return k},
+    setSize(w,h){width=w;height=h;drag=null;fit()},
+    // Anchor the image in screen space. Different layer toolbars can move
+    // the canvas even when its dimensions and scale stay the same.
+    capture(){
+      if(!sized)return;
+      const r=cv.getBoundingClientRect();
+      return {left:r.left+x,top:r.top+y,scale:k};
+    },
+    restore(view){
+      space=false;
+      resizeCanvas(view);
+    }
+  };
   // Pointer capture can put the cursor outside the element. Keep subpixel precision
   // until the tool converts canvas coordinates to source pixels.
   const screen=e=>{
@@ -97,14 +111,20 @@ function viewport(ui,width,height,draw,focus) {
   };
   const pos=([a,b])=>[(a-x)/k,(b-y)/k];
   let sized=false;
-  const resize=new ResizeObserver(()=>{
+  function resizeCanvas(view){
     if(!cv.clientWidth||!cv.clientHeight)return;
     const dx=cv.clientWidth-cv.width,dy=cv.clientHeight-cv.height;
-    cv.width=cv.clientWidth;cv.height=cv.clientHeight;
-    if(sized&&ui.preserveView){x+=dx/2;y+=dy/2;refresh()}
+    if(dx)cv.width=cv.clientWidth;
+    if(dy)cv.height=cv.clientHeight;
+    if(view){
+      const r=cv.getBoundingClientRect();
+      x=view.left-r.left;y=view.top-r.top;k=view.scale;
+      refresh();
+    }else if(sized&&ui.preserveView){x+=dx/2;y+=dy/2;refresh()}
     else fit(ui.initialView?.()??focus());
     sized=true;
-  });
+  }
+  const resize=new ResizeObserver(()=>resizeCanvas());
   const redraw=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;refresh()})};
   resize.observe(cv);ui.d.addEventListener("close",()=>{resize.disconnect();cancelAnimationFrame(frame)});
   cv.onwheel=e=>{e.preventDefault();if(!drag&&e.deltaY)zoom(e.deltaY<0?1.18:1/1.18,...screen(e))};
