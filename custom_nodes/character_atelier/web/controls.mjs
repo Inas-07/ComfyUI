@@ -4,6 +4,7 @@ import {captionControls,encodeOptions} from "./caption.mjs";
 import {maskStore,restoreMask} from "./mask_store.mjs";
 import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
 import {exchangeControls,seedControls} from "./exchange.mjs";
+import {archiveCurrent,service} from "./versions.mjs";
 import {editLayers} from "./layer_panel.mjs";
 import {standalone,stamp,scopeFor} from "./mask_layers.mjs";
 
@@ -433,11 +434,21 @@ async function visual(node,api){
   button(foot,"用右图继续改",async()=>{
     if(!images.length||!msg.textContent.startsWith("拖动"))return;
     if(!confirm("把右图设为新原图并清空笔迹和提示词？已保存的成品不受影响。"))return;
-    const r=await fetch(labels[right.value][1]);if(!r.ok)throw Error("未找到右图。");
-    const data=new FormData();data.append("image",await r.blob(),"Atelier_"+crypto.randomUUID()+".png");
-    data.append("type","input");const u=await api.fetchApi("/upload/image",{method:"POST",body:data});
-    if(!u.ok)throw Error("未能把成品复制到输入目录。");
-    const name=(await u.json()).name,src=source(brush);
+    let name;
+    if(stored&&node.caRun&&right.value==="1"){
+      const row=await archiveCurrent(api,node);
+      if(!row)return;
+      const index=row.images.findIndex(im=>im.name===stored.filename);
+      if(index<0)throw Error("未找到对应版本中的图片，请从版本树选择。");
+      name=await service(api,"transfer",{id:row.id,index});
+    }else{
+      const r=await fetch(labels[right.value][1]);if(!r.ok)throw Error("未找到右图。");
+      const data=new FormData();data.append("image",await r.blob(),"Atelier_"+crypto.randomUUID()+".png");
+      data.append("type","input");const u=await api.fetchApi("/upload/image",{method:"POST",body:data});
+      if(!u.ok)throw Error("未能把成品复制到输入目录。");
+      name=(await u.json()).name;
+    }
+    const src=source(brush);
     const opts=widget(src,"image").options.values;
     if(Array.isArray(opts)&&!opts.includes(name))opts.push(name);
     set(src,"image",name);set(brush,"笔迹","");set(brush,"方案","自己画选区");
@@ -445,7 +456,7 @@ async function visual(node,api){
     set(p,"目标描述","");set(p,"额外排除","");set(p,"内容","跟随示例");set(p,"使用方式","自动识别中英文");
     set(s,"肤色模式","跟随示例");set(s,"修改幅度",0);set(s,"先淡化旧部件","跟随示例");
     if(t?.caTone){set(t,"保存值",t.caTone);set(t,"来源","使用保存值")}
-    node.caOutput=null;d.close();await paint(brush,api)
+    node.caRun=null;node.caOutput=null;d.close();await paint(brush,api)
   },"primary");
   await load()
 }
@@ -667,7 +678,7 @@ export function controls(node,name,app,api){
     btn("前后对比 · 用成品继续改",()=>visual(node,api));
   }
   if(name==="AtelierExchange"||name==="AtelierSave")
-    exchangeControls({node,app,api,btn,onResult,element,button,panel,fileURL,widget,set,source});
+    exchangeControls({node,app,api,btn,onResult,fileURL,widget,set,source});
   if(name==="AtelierSeedList")seedControls(node,btn,onResult,value,set);
 }
 

@@ -1,0 +1,323 @@
+export const path="/character_atelier/versions";
+export const workflows={folds:"褶皱控制",xixi:"molotov"};
+export const editorType=type=>type==="AtelierSave"||type==="AtelierExchange";
+export const workflowKind=node=>node.type==="AtelierExchange"?"folds":"xixi";
+export const asset=(api,row,index,input=false)=>api.apiURL(path+"/"+row.id+"/"+(input?"input":"output")+"/"+index);
+export const primary=row=>row.inputs.findIndex(image=>image.node===row.primary);
+export const stamp=row=>new Date(row.created).toLocaleString("zh-CN",{hour12:false,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+export const title=row=>row.title||workflows[row.kind]+" · "+stamp(row);
+
+export async function service(api,action="",data){
+  const r=await api.fetchApi(path+(action?"/"+action:""),data?{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)
+  }:{cache:"no-store"});
+  if(!r.ok)throw Error(r.status===404?"请重启后端加载图像版本库。":(await r.text()).slice(0,320));
+  return r.json();
+}
+
+// Siblings reference a specific output of their parent, never a mutable filename.
+export function forest(versions){
+  const nodes=new Map(versions.map(row=>[row.id,{row,children:[]}]));
+  const roots=new Map();
+  for(const node of nodes.values()){
+    const {row}=node,parent=nodes.get(row.parent?.id);
+    if(parent){parent.children.push(node);continue}
+    const i=primary(row),image=row.inputs[i],key=image?.sha256||row.id;
+    if(!roots.has(key))roots.set(key,{row,index:i,image,children:[]});
+    roots.get(key).children.push(node);
+  }
+  return [...roots.values()];
+}
+
+export function currentRun(data,node){
+  const kind=workflowKind(node),id=node.graph?.id;
+  const matches=r=>r.kind===kind&&(!r.workflowId||!id||r.workflowId===id);
+  const row=data.pending.find(matches);
+  if(!row)return;
+  if(data.versions.some(v=>matches(v)&&v.created>row.created))return;
+  if(row.created<=(data.dismissed?.[row.workflowId||kind]||0))return;
+  return row;
+}
+
+export function el(p,tag,cls="",text=""){
+  const v=document.createElement(tag);
+  if(cls)v.className=cls;
+  if(text)v.textContent=text;
+  p.append(v);
+  return v;
+}
+export function action(parent,caption,fn,cls=""){
+  const b=el(parent,"button",cls,caption);b.type="button";
+  b.onclick=async()=>{
+    if(b.disabled)return;
+    b.disabled=true;
+    try{await fn(b)}catch(e){alert(e.message)}finally{b.disabled=false}
+  };
+  return b;
+}
+function sheet(caption,compact=false){
+  if(!document.querySelector("#atelier-versions-style")){
+    const css=el(document.head,"link");css.id="atelier-versions-style";
+    css.rel="stylesheet";css.href=new URL("./versions.css",import.meta.url).href;
+  }
+  const d=el(document.body,"dialog","av"+(compact?" av-small":""));
+  d.setAttribute("aria-label",caption);
+  const head=el(d,"header");
+  el(head,"strong","",caption);
+  el(head,"span","av-chip","本地 Git  /  atelier/image-versions");
+  const close=action(head,"关闭",()=>d.close());
+  d.addEventListener("keydown",e=>e.stopPropagation());
+  d.onclose=()=>d.remove();
+  d.showModal();
+  return {d,head,close};
+}
+function form(parent,row){
+  const f=el(parent,"div","av-fields");
+  const input=el(f,"input");input.placeholder="版本名称（可选）";input.maxLength=120;
+  input.setAttribute("aria-label","版本名称");
+  const text=el(f,"textarea");text.rows=2;text.placeholder="注释（可选）";text.maxLength=4000;
+  text.setAttribute("aria-label","版本注释");
+  return ()=>({id:row.id,title:input.value,note:text.value});
+}
+function picture(parent,api,row,index,input=false){
+  const im=el(parent,"img");im.alt=input?"输入原图":"成品 "+(index+1);
+  im.loading="lazy";im.src=asset(api,row,index,input);return im;
+}
+async function decide(api,row,beforeRun){
+  const {d,close}=sheet(beforeRun?"运行前 · 上一次成品要留档吗？":"留档后继续修图",true);
+  el(d,"p","",workflows[row.kind]+"　"+stamp(row)+"　共 "+row.images.length+" 张 · 将保存全部成品、输入与本次工作流参数。");
+  const strip=el(d,"div","av-strip");
+  row.images.forEach((_,i)=>picture(strip,api,row,i));
+  const values=form(d,row);
+  el(d,"p","av-muted",beforeRun?"不留档只放弃这次版本记录，output 原文件保留。":"续修会从本次版本的所选图片创建分支。");
+  const foot=el(d,"footer");
+  let busy=false,answer=null;
+  const done=new Promise(resolve=>d.addEventListener("close",()=>resolve(answer),{once:true}));
+  d.oncancel=e=>{if(busy)e.preventDefault()};
+  async function choose(save){
+    if(busy)return;
+    busy=true;close.disabled=true;foot.inert=true;
+    try{
+      answer=save?await service(api,"commit",values()):await service(api,"skip",{id:row.id});
+      if(!save)answer=true;
+      d.close();
+    }finally{close.disabled=false;foot.inert=false;busy=false}
+  }
+  action(foot,beforeRun?"取消运行":"取消",()=>d.close());
+  if(beforeRun)action(foot,"不留档，继续运行",()=>choose(false));
+  action(foot,beforeRun?"留档并运行":"留档并续修",()=>choose(true),"av-primary");
+  return done;
+}
+
+// Wrap the editor's run command, before beforeQueued() can change seeds.
+// Plain prompt tests and workflows without an Atelier output remain untouched.
+export function installVersionGuard(app,api){
+  const original=app.queuePrompt;
+  if(!original||original.atelierGuard)return;
+  let choosing=false;
+  async function queue(...args){
+    const node=app.graph?._nodes?.find(n=>editorType(n.type)&&n.mode!==2&&n.mode!==4);
+    const targets=args[2];
+    if(!node||(targets?.length&&!targets.some(id=>String(id)===String(node.id))))
+      return original.apply(this,args);
+    if(choosing)return false;
+    choosing=true;
+    try{
+      const data=await service(api);
+      if(data.warnings?.length&&!confirm("上次留档准备失败。可在版本树中重试。仍要运行吗？"))return false;
+      const row=currentRun(data,node);
+      if(row&&!await decide(api,row,true))return false;
+      if(node.graph!==app.graph)return false;
+    }catch(e){
+      if(!confirm("暂时无法检查留档。"+e.message+" 仍要运行吗？"))return false;
+    }finally{choosing=false}
+    return original.apply(this,args);
+  }
+  queue.atelierGuard=true;app.queuePrompt=queue;
+}
+
+export async function archiveCurrent(api,node){
+  if(!node.caRun)return;
+  const data=await service(api);
+  const stored=data.versions.find(r=>r.id===node.caRun);
+  if(stored)return stored;
+  const draft=data.pending.find(r=>r.id===node.caRun);
+  if(!draft)throw Error("本次成品暂未就绪或已放弃。可在版本树中查看已保存版本。");
+  return decide(api,draft,false);
+}
+
+export async function openLibrary({api,app,node,send,preferred,historyFirst=false}){
+  let data=await service(api);
+  const {d,head,close}=sheet("图像版本树");
+  const layout=el(d,"div","av-layout"),nav=el(layout,"aside","av-nav"),body=el(layout,"section","av-detail");
+  const tip=el(d,"div","av-tooltip");tip.hidden=true;
+  const drafts=new Map(),picks=new Map();
+  let current,locked=false,readFields;
+  const hide=()=>tip.hidden=true;
+  nav.addEventListener("scroll",hide);
+  d.oncancel=e=>{if(locked)e.preventDefault()};
+  async function work(fn){
+    if(locked)return;
+    locked=true;layout.inert=true;close.disabled=true;hide();
+    try{await fn()}finally{close.disabled=false;layout.inert=false;locked=false}
+  }
+  function tooltip(b,row,rootIndex){
+    function show(){
+      const root=rootIndex!==undefined;
+      tip.replaceChildren();
+      el(tip,"strong","",root?"原图 · "+row.inputs[rootIndex].name:title(row));
+      el(tip,"small","",root?"续修起点":workflows[row.kind]+" · "+row.images.length+" 张 · "+stamp(row));
+      const strip=el(tip,"div","av-strip");
+      if(root)picture(strip,api,row,rootIndex,true);
+      else row.images.slice(0,6).forEach((_,i)=>picture(strip,api,row,i));
+      if(!root&&row.images.length>6)el(tip,"small","","另有 "+(row.images.length-6)+" 张，点击查看全部");
+      if(!root&&row.note)el(tip,"p","",row.note.slice(0,140));
+      tip.hidden=false;
+      const box=b.getBoundingClientRect(),host=d.getBoundingClientRect();
+      tip.style.left=Math.min(box.right-host.left+6,host.width-tip.offsetWidth-12)+"px";
+      tip.style.top=Math.max(8,Math.min(box.top-host.top,host.height-tip.offsetHeight-12))+"px";
+    }
+    b.addEventListener("mouseenter",show);b.addEventListener("mouseleave",hide);
+    b.addEventListener("focus",show);b.addEventListener("blur",hide);
+  }
+  function treeNode(parent,branch){
+    const {row,children=[]}=branch;
+    const li=el(parent,"li"),b=action(li,"",()=>show(row),"av-row");
+    b.dataset.key=row.id;b.setAttribute("aria-label",title(row));
+    picture(b,api,row,0);
+    const box=el(b,"div");
+    el(box,"strong","",title(row));
+    const edge=row.parent?"来自 #"+(row.parent.index+1)+"　":"";
+    el(box,"small","",edge+workflows[row.kind]+" · "+row.images.length+" 张");
+    tooltip(b,row);
+    if(children.length){
+      const list=el(li,"ul","av-branches");
+      for(const child of children)treeNode(list,child);
+    }
+  }
+  function drawTree(focus){
+    nav.replaceChildren();
+    if(data.warnings.length){
+      el(nav,"p","av-warning","暂存失败 · "+data.warnings[0]);
+      action(nav,"重试暂存",()=>work(async()=>{await service(api,"retry",{});await reload()}));
+    }
+    el(nav,"h3","","待留档　"+data.pending.length);
+    if(data.pending.length){
+      const pending=el(nav,"ul","av-pending");
+      for(const row of data.pending)treeNode(pending,{row});
+    }else el(nav,"p","av-muted","当前没有待处理的成品");
+    el(nav,"h3","","续修树　"+data.versions.length+" 个版本");
+    for(const root of forest(data.versions)){
+      const details=el(nav,"details","av-root");details.open=true;
+      const summary=el(details,"summary");
+      el(summary,"strong","",root.image?.name||"独立输入");
+      if(root.image)tooltip(summary,root.row,root.index);
+      const list=el(details,"ul","av-branches");
+      for(const branch of root.children)treeNode(list,branch);
+    }
+    const all=[...data.pending,...data.versions];
+    const row=all.find(v=>v.id===focus)||currentRun(data,node)||data.pending.find(v=>v.kind===workflowKind(node))||all[0];
+    if(row)show(row);
+    else {
+      current=null;body.replaceChildren();readFields=null;
+      el(body,"h2","","还没有成品");
+      el(body,"p","av-muted","运行工作流后，整批成品会出现在待留档列表里。");
+    }
+  }
+  async function reload(id){
+    data=await service(api);drawTree(id);
+  }
+  function show(row){
+    hide();
+    if(readFields&&current)drafts.set(current.id,readFields());
+    readFields=null;current=row;
+    const pending=!row.archived;
+    for(const b of nav.querySelectorAll(".av-row")){
+      b.setAttribute("aria-current",String(b.dataset.key===row.id));
+      if(b.dataset.key===row.id)b.scrollIntoView({block:"nearest",inline:"nearest"});
+    }
+    body.replaceChildren();
+    const top=el(body,"div","av-heading");
+    const heading=el(top,"div");
+    el(heading,"small","",workflows[row.kind]+"　·　"+stamp(row)+"　·　"+row.images.length+" 张成品");
+    el(heading,"h2","",pending?(row.legacy?"历史运行 · 待留档":"本次生成 · 待留档"):row.title);
+    if(row.parent){
+      const parent=data.versions.find(v=>v.id===row.parent.id);
+      if(parent)action(heading,"来自「"+parent.title+"」第 "+(row.parent.index+1)+" 张",()=>{picks.set(parent.id,row.parent.index);show(parent)},"av-link");
+    }
+    const inputIndex=primary(row);
+    if(inputIndex>=0){
+      const source=el(top,"a","av-source");source.href=asset(api,row,inputIndex,true);
+      source.target="_blank";source.rel="noopener";
+      picture(source,api,row,inputIndex,true);el(source,"small","","原图");
+    }
+    const grid=el(body,"div","av-gallery");
+    const foot=el(body,"div","av-bottom");
+    let selected=picks.get(row.id)??0;
+    const counter=el(foot,"div","av-count");
+    const select=i=>{
+      selected=i;picks.set(row.id,i);
+      Array.from(grid.children).forEach((b,j)=>b.setAttribute("aria-pressed",String(j===i)));
+      counter.textContent="选中第 "+(i+1)+" 张 · "+row.images[i].name;
+      full.href=asset(api,row,i);
+    };
+    row.images.forEach((im,i)=>{
+      const b=action(grid,"",()=>select(i),"av-tile");
+      b.setAttribute("aria-label","选择第 "+(i+1)+" 张");b.title=im.name;
+      const image=picture(b,api,row,i);
+      if(row.crop){
+        const [x,y,w,h]=row.crop,side=Math.max(w,h);
+        const crop=el(b,"canvas");crop.width=crop.height=420;
+        image.addEventListener("load",()=>crop.getContext("2d").drawImage(image,x+(w-side)/2,y+(h-side)/2,side,side,0,0,420,420));
+      }
+      const label=im.name.match(/_(prompt|sketch|lineart|softedge|warp)_(\d+)_\d+_?\.png$/);
+      const method={prompt:"提示词",sketch:"草图",lineart:"Lineart",softedge:"SoftEdge",warp:"变形"};
+      el(b,"small","","#"+(i+1)+(label?"　"+method[label[1]]+" · "+label[2]:""));
+    });
+    if(row.images.length===1)grid.classList.add("av-single");
+    const tools=el(foot,"div","av-actions");
+    const full=el(tools,"a","av-link","查看所选原图尺寸");full.target="_blank";full.rel="noopener";
+    select(selected);
+    if(row.crop)action(tools,"查看局部",b=>{b.textContent=grid.classList.toggle("av-crop")?"查看整图":"查看局部"});
+    if(row.graph)action(tools,"打开当时的工作流副本",()=>work(async()=>{
+      const graph=await service(api,"restore",{id:row.id});
+      await app.loadGraphData(graph,true,true,workflows[row.kind]+" · 快照 "+row.id.slice(0,8));
+      d.close();
+    }));
+    if(row.seeds?.length)el(foot,"small","av-muted","实际种子　"+row.seeds.join(" / "));
+    if(pending){
+      readFields=form(foot,row);
+      const saved=drafts.get(row.id);
+      if(saved){foot.querySelector("input").value=saved.title;foot.querySelector("textarea").value=saved.note}
+    }else el(foot,"p","av-note",row.note||"未填写注释");
+    const actions=el(foot,"div","av-actions");
+    if(pending){
+      action(actions,"不留档",()=>work(async()=>{
+        if(!confirm("放弃本批 "+row.images.length+" 张的版本记录？output 原文件保留。"))return;
+        await service(api,"skip",{id:row.id});await reload();
+      }));
+      action(actions,"整批留档",()=>work(async()=>{
+        await service(api,"commit",readFields());await reload(row.id);
+      }),"av-primary");
+    }else el(actions,"small","av-muted",row.revision?"Git · "+row.revision:"版本 · "+row.id.slice(0,8));
+    const dest=el(actions,"select");dest.setAttribute("aria-label","发送到");
+    for(const [key,label] of Object.entries(workflows))dest.add(new Option("发送到 "+label,key));
+    dest.value=row.kind==="folds"?"xixi":"folds";
+    const sendTo=open=>work(async()=>{
+      const key=dest.value;
+      if(pending)await service(api,"commit",readFields());
+      try{await send(row,selected,key,open)}
+      catch(e){if(pending)await reload(row.id);throw e}
+      if(open)d.close();
+      else {
+        await reload(row.id);
+        alert("已发给「"+workflows[key]+"」。在目标保存节点点「接收上次传图」。");
+      }
+    });
+    action(actions,pending?"留档并只发送":"只发送",()=>sendTo(false));
+    action(actions,pending?"留档并续修":"续修所选图片",()=>sendTo(true),"av-primary");
+    el(foot,"small","av-muted",pending?"留档包含本批全部图片。续修只带选中的一张，其他图片随时可从树中选用。":"从同一版本重新选图可建立另一条分支。副本不会覆盖原工作流。");
+  }
+  action(head,"刷新",()=>work(()=>reload(current?.id)));
+  drawTree(historyFirst?data.versions[0]?.id:preferred);
+}

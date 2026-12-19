@@ -3,6 +3,7 @@ from .retouch import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS
 from . import segmentation  # Register the local interactive mask endpoint.
 from .folds import NODES as FOLD_NODES
 from .mask_nodes import MASK_NODES
+from . import version_routes  # Local image history and snapshot routes.
 
 for cls, title in FOLD_NODES + MASK_NODES:
     key = "Atelier" + cls.__name__

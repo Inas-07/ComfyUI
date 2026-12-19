@@ -1,6 +1,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { controls, bindImageMasks } from "./controls.mjs";
+import { installVersionGuard } from "./versions.mjs";
 
 app.registerExtension({
   name: "CharacterAtelier.Native",
@@ -8,6 +9,7 @@ app.registerExtension({
     bindImageMasks(app.graph,api);
   },
   setup() {
+    installVersionGuard(app,api);
     // A link to an additional native workflow tab, only on explicit navigation.
     const choice = new URLSearchParams(location.search).get("atelier");
     if (!["01", "xixi", "molotov", "folds"].includes(choice)) return;

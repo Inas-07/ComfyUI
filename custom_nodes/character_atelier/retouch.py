@@ -500,6 +500,12 @@ class Composite(Base):
 
 class Save(nodes.SaveImage):
     CATEGORY = Base.CATEGORY
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        # Every queued job produces its own files even if upstream tensors are cached.
+        return float("nan")
+
     @classmethod
     def INPUT_TYPES(cls):
         t = super().INPUT_TYPES()
@@ -508,8 +514,10 @@ class Save(nodes.SaveImage):
 
     def save_images(self, images, filename_prefix="Character_Atelier/01_detail", 写入工作流=False,
                     prompt=None, extra_pnginfo=None):
-        return super().save_images(images, filename_prefix, prompt if 写入工作流 else None,
-                                   extra_pnginfo if 写入工作流 else None)
+        from .version_routes import record_result
+        result = super().save_images(images, filename_prefix, prompt if 写入工作流 else None,
+                                     extra_pnginfo if 写入工作流 else None)
+        return record_result(result)
 
 
 NODES = [(Brush, "多层选区与草图"), (Palette, "远处取色与色卡"), (SkinBase, "新皮肤打底"),

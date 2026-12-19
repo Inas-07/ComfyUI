@@ -238,6 +238,11 @@ class FoldComposite(Base):
 class Exchange(nodes.SaveImage):
     CATEGORY = SeedList.CATEGORY
     FUNCTION = "save_images"
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        # Every queued job produces its own files even if upstream tensors are cached.
+        return float("nan")
+
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -256,7 +261,11 @@ class Exchange(nodes.SaveImage):
                 suffix+=f"_{批量计划[i]}"
             info=super().save_images(image[None],filename_prefix+suffix)["ui"]["images"][0]
             saved.append(info)
-        return {"ui":{"images":saved}}
+        from .version_routes import record_result
+        result = {"images": saved}
+        if 批量计划:
+            result["atelier_seeds"] = [", ".join(map(str, 批量计划))]
+        return record_result({"ui": result})
 
 
 NODES = [(SeedList,"多种子计划"),(BatchSampler,"种子批量采样"),(BatchDecode,"逐张解码"),
