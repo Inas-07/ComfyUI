@@ -1,9 +1,9 @@
 import {palette} from "./mask_layers.mjs";
 
 // One bit per painted layer. Stripe widths stay constant in screen pixels,
-// including when the same two or three masks coincide exactly.
+// including when several masks coincide exactly.
 const colors=palette.map(hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)));
-const members=Array.from({length:8},(_,bits)=>[0,1,2].filter(i=>bits&(1<<i)));
+const members=Array.from({length:1<<colors.length},(_,bits)=>colors.map((_,i)=>i).filter(i=>bits&(1<<i)));
 
 export function stripeLayer(bits,x,y){
   const ids=members[bits];

@@ -5,6 +5,22 @@ import {MaskLayer,scopeFor,splitPixel} from "../web/mask_layers.mjs";
 import {maskStore,restoreMask} from "../web/mask_store.mjs";
 import {dragRect} from "../web/selection.mjs";
 import {stripeLayer,paintCoverage} from "../web/layer_peek.mjs";
+import {outerAlpha} from "../web/seam.mjs";
+
+test("automatic seam is an outer strip with red permissions and a feathered limit",()=>{
+  const red=new Uint8ClampedArray(15*15).fill(255),skin=new Uint8ClampedArray(15*15);
+  const i=7*15+7;skin[i]=255;skin[i+1]=1;red[i+2]=0;
+  const alpha=outerAlpha(15,15,red,skin,4,2);
+  assert.equal(alpha[i],0);
+  assert.equal(alpha[i+1],0);
+  assert.equal(alpha[i+2],0);
+  assert.equal(alpha[i-1],255);
+  assert(alpha[i+3]>alpha[i+4]&&alpha[i+4]>0);
+  assert.equal(alpha[i+5],0);
+  assert.equal(outerAlpha(15,15,red,skin,4,0)[i+4],255);
+  const absent=outerAlpha(15,15,red,new Uint8Array(225),4,2);
+  assert(!absent.some(Boolean));
+});
 
 test("drag selections normalize direction, clip to image bounds and constrain both axes",()=>{
   assert.deepEqual(dragRect([42,31],[2,1],60,40),[2,1,40,30]);
@@ -15,15 +31,15 @@ test("drag selections normalize direction, clip to image bounds and constrain bo
 });
 
 test("every overlap shows all and only its own colors with equal stripe widths",()=>{
-  for(let bits=1;bits<=7;bits++){
-    const counts=[0,0,0];
-    for(let x=0;x<36;x++){
+  for(let bits=1;bits<=15;bits++){
+    const counts=[0,0,0,0];
+    for(let x=0;x<72;x++){
       const layer=stripeLayer(bits,x,3);
       assert.equal(layer,stripeLayer(bits,x+1,2));
       counts[layer]++;
     }
-    const selected=[0,1,2].filter(i=>bits&(1<<i));
-    for(let i=0;i<3;i++)assert.equal(counts[i],selected.includes(i)?36/selected.length:0);
+    const selected=[0,1,2,3].filter(i=>bits&(1<<i));
+    for(let i=0;i<4;i++)assert.equal(counts[i],selected.includes(i)?72/selected.length:0);
   }
   assert.equal(stripeLayer(0,0,0),undefined);
 });

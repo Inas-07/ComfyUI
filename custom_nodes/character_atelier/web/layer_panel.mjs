@@ -3,6 +3,7 @@ import {memoryKey,validTones} from "./skin_match.mjs";
 import {smartPicker} from "./selection.mjs";
 import {maskStore} from "./mask_store.mjs";
 import {layerPeek} from "./layer_peek.mjs";
+import {SeamMask} from "./seam.mjs";
 
 const make=(w,h)=>Object.assign(document.createElement("canvas"),{width:w,height:h});
 const ctx=c=>c.getContext("2d",{willReadFrequently:true});
@@ -13,6 +14,9 @@ const css=`
 .ca-native .am-card[aria-selected=true]{background:#253141;border-color:var(--role);box-shadow:inset 3px 0 var(--role)}
 .ca-native .am-card b:before{content:"";display:inline-block;width:10px;height:10px;margin:0 7px 0 2px;background:var(--role);border-radius:50%}
 .ca-native .am-card canvas{width:100%;height:clamp(68px,13vh,148px);margin:6px 0;object-fit:contain;background:#101620}
+.ca-native .am-four .am-card canvas{height:clamp(48px,calc(23vh - 86px),128px)}
+.ca-native .am-four .am-card{padding:6px 8px}
+.ca-native .am-opts input[type=number]{width:62px;padding:4px;border:1px solid #54637d;border-radius:5px;background:#141d29;color:#eef3ff}
 .ca-native .am-card small,.ca-native .am-aside small{display:block;color:#bbc8d9;font-size:12px}
 .ca-native .am-pane{min-width:0;outline:none}
 .ca-native .am-pane[hidden]{display:none}
@@ -38,7 +42,7 @@ const css=`
 .ca-native .am-editor-title{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:0 0 8px}
 .ca-native .am-editor-title b{font-size:16px;color:#fff}
 .ca-native .am-editor-title small{color:#bbcad9}
-@media(max-width:950px){.ca-native .am-layout{display:block}.ca-native .am-aside{display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:9px}.ca-native .am-card canvas{height:56px}.ca-native .am-aside>small{display:none}}
+@media(max-width:950px){.ca-native .am-layout{display:block}.ca-native .am-aside{display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:9px}.ca-native .am-four .am-aside{grid-template-columns:repeat(4,minmax(0,1fr))}.ca-native .am-card canvas,.ca-native .am-four .am-card canvas{height:52px}.ca-native .am-aside>small{display:none}}
 `;
 
 export async function editLayers(node,api,helpers,startSmart=false){
@@ -80,6 +84,10 @@ export async function editLayers(node,api,helpers,startSmart=false){
     green.source=saved?"saved":record?.skinMatch?.source==="auto"?"auto":"manual";
     green.tones=saved?(value(paletteNode,"保存值")||record?.skinMatch?.tones||""):"";
   }
+  // Keep old snapshots that still use an external band node on their old path.
+  const hasSeam=!single&&node.outputs?.some(o=>o.name==="衔接区")&&!find(node,"BoundaryBand");
+  const manual=hasSeam&&record?.seam?.mask?await image("data:image/png;base64,"+record.seam.mask):null;
+  if(manual&&(manual.width!==w||manual.height!==h))throw Error("衔接区和原图尺寸不匹配。");
   const ui=panel(single?layers[0].title:"分层蒙版"),{d,head,foot,msg}=ui;
   ui.bar.remove();ui.cv.remove();element(d,"style",css);
   const persistence=element(head,"small");head.querySelector("button").before(persistence);
@@ -91,9 +99,15 @@ export async function editLayers(node,api,helpers,startSmart=false){
     if(!pixels){const c=ctx(make(w,h));c.drawImage(img,0,0);pixels=c.getImageData(0,0,w,h).data}
     return pixels;
   };
+  const seam=hasSeam?new SeamMask(w,h,red,orange,green,original,record?.seam):null;
+  if(seam){
+    layout.classList.add("am-four");
+    if(manual)ctx(seam.mask).drawImage(manual,0,0);
+    layers.push(seam);
+  }
   const settings={};
   const combinedBox=()=>{
-    const boxes=layers.filter(l=>single||l!==green).map(l=>l.box).filter(Boolean);
+    const boxes=layers.filter(l=>single||l===red||l===orange).map(l=>l.box).filter(Boolean);
     if(!boxes.length)return green?.box;
     const x=Math.min(...boxes.map(v=>v[0])),y=Math.min(...boxes.map(v=>v[1]));
     return [x,y,Math.max(...boxes.map(v=>v[0]+v[2]))-x,Math.max(...boxes.map(v=>v[1]+v[3]))-y];
@@ -104,7 +118,8 @@ export async function editLayers(node,api,helpers,startSmart=false){
     const skinMatch={source:green?.source||"manual",...(saved?{tones:green.tones}:{})};
     return {version:2,id,base:red?.task(base)||"",box:box||[0,0,w,h],
       m:pack(roles.map(k=>layers.find(l=>l.role===k)?.mask||null),w,h),
-      ink:red&&bounds(red.ink)?red.ink.toDataURL().split(",")[1]:"",skinMatch};
+      ink:red&&bounds(red.ink)?red.ink.toDataURL().split(",")[1]:"",skinMatch,
+      ...(seam?{seam:seam.serialize()}:{})};
   }
   async function draft(){
     clearTimeout(timer);timer=null;
@@ -134,6 +149,12 @@ export async function editLayers(node,api,helpers,startSmart=false){
     g.save();g.translate((thumb.width-a*scale)/2,(thumb.height-b*scale)/2);g.scale(scale,scale);g.translate(-x,-y);
     g.drawImage(img,0,0);l.draw(g);g.restore();
     l.caption.textContent=l.box?"已选取 · 独立编辑":l===green&&l.source==="saved"?"使用记忆色卡":"尚未选取";
+    if(l===seam){
+      l.caption.textContent=(l.manual?"手动":"自动")+" · "+(l.box?"已选取":"范围为空");
+      l.note.textContent=(l.manual?"手动修整已保留。重算会替换手修，可撤销。":"自动跟随红橙选区。直接动笔可手修。")+
+        (l.box?" 仅在 C04b 开启时生效。":" 先在橙区外侧涂红色，并避开绿色。");
+      l.widthInput.value=l.width;l.fadeInput.value=l.fade;
+    }
   }
   function updateTone(){
     if(!green)return;
@@ -153,11 +174,18 @@ export async function editLayers(node,api,helpers,startSmart=false){
     green.remember.disabled=!green.text;
   }
   function changed(l){
+    if(l===seam){
+      if(l.manual)l.clip();
+      else l.refreshSources();
+    }
     peek?.invalidate(l);
     renderCard(l);
+    if(seam&&l!==seam){
+      seam.refreshSources();renderCard(seam);peek?.invalidate(seam);
+    }
     if(l===green)updateTone();
     l.refresh();schedule();
-    status(l.title+"  ·  已更新，其他图层保持不变");
+    status(l.title+(l===seam?"  ·  只保留红区内、橙区外且未被绿色保护的部分":"  ·  已更新"));
   }
   function autoReference(){
     if(green.picker.marked){
@@ -180,10 +208,28 @@ export async function editLayers(node,api,helpers,startSmart=false){
     }
     active=l;tip=stroke=null;overlay=true;
     mode=l.mode;l.ui.d.focus({preventScroll:true});l.refresh();
-    status(single?"当前工作区独立保存":"仅编辑当前图层 · 运行优先级为绿色保护、橙色新皮肤、红色重绘");
+    status(single?"当前工作区独立保存":l===seam?"蓝色仅引导红区内的衔接细节 · 在 C04b 填写提示词":"仅编辑当前图层 · 运行优先级为绿色保护、橙色新皮肤、红色重绘");
   }
   function buildOptions(l,opts){
-    if(l===green){
+    if(l===seam){
+      function numeric(text,v,min,max,step){
+        const label=element(opts,"label",text);
+        const input=element(label,"input");
+        Object.assign(input,{type:"number",min,max,step,value:v,required:true});
+        input.setAttribute("aria-label",text);
+        return input;
+      }
+      l.widthInput=numeric("衔接宽度",l.width,1,512,1);
+      l.fadeInput=numeric("衔接羽化",l.fade,0,64,.5);
+      element(opts,"small","原图像素");
+      button(opts,"从红橙重算",()=>{
+        if(l.picker.marked)throw Error("请先采纳当前选区或重选。");
+        if(!l.widthInput.reportValidity()||!l.fadeInput.reportValidity())return;
+        l.add({kind:"derive",width:+l.widthInput.value,fade:+l.fadeInput.value});
+        changed(l);if(l.box)l.ui.view.fit(l.box);
+      },"primary");
+      element(opts,"small","修改数值后点重算 · 只用红色在橙区外的部分");
+    }else if(l===green){
       button(opts,"智能肤色匹配",autoReference,"primary");
       green.remember=button(opts,"记住肤色",()=>{
         if(!green.text)throw Error("请先取色。");
@@ -220,6 +266,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
     }
   }
   function create(l){
+    if(l===seam)l.refreshSources();
     l.freeze();
     l.card=button(aside,"",()=>select(l),"am-card");l.card.style.setProperty("--role",l.color);
     element(l.card,"b",l.title);l.thumb=element(l.card,"canvas");

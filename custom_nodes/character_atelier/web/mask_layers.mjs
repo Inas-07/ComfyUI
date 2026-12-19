@@ -6,7 +6,7 @@ import {suggestSamples,formatPalette,validTones} from "./skin_match.mjs";
 export const roles=["edit","skin","ref"];
 export const standalone={AtelierRedMask:"edit",AtelierOrangeMask:"skin",AtelierGreenMask:"ref"};
 export const scopeFor=type=>standalone[type]?"single_"+standalone[type]:"masks";
-export const palette=["#ff435c","#ffa822","#06bc91"];
+export const palette=["#ff435c","#ffa822","#06bc91","#608dff"];
 const canvas=(w,h)=>Object.assign(document.createElement("canvas"),{width:w,height:h});
 const ctx=c=>c.getContext("2d",{willReadFrequently:true});
 

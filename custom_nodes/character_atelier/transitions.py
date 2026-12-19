@@ -60,6 +60,27 @@ def band(subject, allowed, side, width, fade, protected=None, limit=None):
     return gate * v*v*(3-2*v)
 
 
+def brush_seam(red, orange, options, manual=None):
+    """Return B02's outer band, or a hand-painted refinement of it.
+
+    Both inputs already exclude the locked reference and transparent background.
+    A refinement can extend beyond the automatic distance but never grants edits.
+    """
+    permitted = red.astype(np.float32)/255
+    if manual is not None:
+        if manual.shape != orange.shape:
+            raise ValueError("衔接区与原图尺寸不一致，请在 B02 重新计算。")
+        permitted[orange > 0] = 0
+        return np.minimum(permitted, manual.astype(np.float32)/255)
+    if not red.any() or not orange.any():
+        return np.zeros_like(permitted)
+    width = int(options.get("width", 18))
+    fade = float(options.get("fade", 2.))
+    if not (1 <= width <= 512 and 0 <= fade <= 64):
+        raise ValueError("衔接宽度应为 1–512，羽化应为 0–64。")
+    return band(orange.astype(np.float32)/255, permitted, OUTER, width, fade)
+
+
 class BoundaryBand:
     CATEGORY = "立绘 / 区域衔接"
     FUNCTION = "run"
@@ -132,11 +153,14 @@ class RegionGuide:
             "边缘形态":([PLAIN, SHADOW, HEM, PIPING],),
             "细节宽度":("FLOAT",{"default":5.,"min":1.,"max":48.,"step":.5}),
             "形态强度":("FLOAT",{"default":.65,"min":0.,"max":1.,"step":.05})},
-            "optional":{"参考轮廓":("MASK",), "回贴位置":("ATELIER_RECT",)}}
+            "optional":{"参考轮廓":("MASK",), "回贴位置":("ATELIER_RECT",),
+                        "启用衔接":("BOOLEAN",{"default":True})}}
 
     def run(self, 图像, 区域, 正向, clip, 局部描述, 描述强度, 边缘形态, 细节宽度, 形态强度,
-            参考轮廓=None, 回贴位置=None):
+            参考轮廓=None, 回贴位置=None, 启用衔接=True):
         target = tuple(图像.shape[1:3])
+        if not 启用衔接:
+            return 图像, 正向, torch.zeros(图像.shape[:3], dtype=torch.float32)
         regions, outlines = masks(区域, 参考轮廓)
         if len(regions) not in (1,len(图像)):
             raise ValueError("区域蒙版数量与图像批次不匹配。")

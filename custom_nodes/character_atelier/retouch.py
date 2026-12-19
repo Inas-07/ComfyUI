@@ -17,6 +17,7 @@ import nodes
 import comfy.model_management as mm
 from comfy.samplers import KSampler
 from .skin import byte, tensor, mask8, measure, palette, guide, correct
+from .transitions import brush_seam
 
 ROOT = Path(__file__).parent
 ART = ROOT / "web" / "presets"
@@ -90,8 +91,9 @@ class Brush(Base):
         t["hidden"] = {"graph": "PROMPT", "uid": "UNIQUE_ID"}
         return t
 
-    RETURN_TYPES = ("MASK", "MASK", "MASK", "ATELIER_SKETCH", "STRING", "IMAGE")
-    RETURN_NAMES = ("修改范围", "新皮肤", "取色保护", "草图", "任务", "选区预览")
+    # Append new ports so archived graphs retain their original slot numbers.
+    RETURN_TYPES = ("MASK", "MASK", "MASK", "ATELIER_SKETCH", "STRING", "IMAGE", "MASK", "MASK")
+    RETURN_NAMES = ("修改范围", "新皮肤", "取色保护", "草图", "任务", "选区预览", "衔接区", "红色选区")
 
     def run(self, 原图, 透明遮罩, 方案, 笔迹="", 右键蒙版=None, graph=None, uid=None):
         rgb = byte(原图)
@@ -99,6 +101,7 @@ class Brush(Base):
         alpha = 255-mask8(透明遮罩, size)
         key = EXAMPLES.get(方案, "custom")
         ink = None
+        seam_options = {}
         if key != "custom":
             if hashlib.sha256(rgb.tobytes()).hexdigest() != "dea6c3ccb1754e909209d0dc0af0ad68bc265c012eb4cfd7adfad35fa337ff5f":
                 raise ValueError("示例选区仅匹配随附立绘。换图后点「分层编辑」保存，或选「使用右键蒙版」。")
@@ -119,18 +122,19 @@ class Brush(Base):
             if source and source != payload["id"]:
                 raise ValueError("底图已更换，请重新画选区。")
             m = decode(payload["m"], "RGB", size)
+            seam_options = payload.get("seam", {})
             if payload["ink"]:
                 ink = decode(payload["ink"], "RGBA", size)
             if payload.get("base") in TASKS:
                 key = "draw_"+payload["base"]
-        edit, skin, ref = [v.copy() for v in cv2.split(m)]
+        red, skin, ref = [v.copy() for v in cv2.split(m)]
         # The editor stores three independent channels. Orange needs generation
         # permission even if the user has never drawn in the red channel.
-        edit = np.maximum(edit, skin)
         ref[alpha < 250] = 0
-        edit[ref > 0] = 0
-        edit[alpha == 0] = 0
-        skin = np.minimum(skin, edit)
+        locked = (ref > 0) | (alpha == 0)
+        red[locked] = 0
+        skin[locked] = 0
+        edit = np.maximum(red, skin)
         if ink is not None:
             # A drawing in red must not replace the orange base or green reference.
             ink[(skin > 0) | (ref > 0), 3] = 0
@@ -142,7 +146,12 @@ class Brush(Base):
             viz[sel] = .38*viz[sel]+.62*np.array(color)
         if ink is not None:
             blend(viz, ink[..., :3], ink[..., 3])
-        return tensor(edit), tensor(skin), tensor(ref), (ink, key), key, tensor(viz)
+        manual = None
+        if seam_options.get("mask"):
+            manual = decode(seam_options["mask"], "RGBA", size)[...,3]
+        seam = brush_seam(red, skin, seam_options, manual)
+        return (tensor(edit), tensor(skin), tensor(ref), (ink, key), key, tensor(viz),
+                torch.from_numpy(seam)[None], tensor(red))
 
 
 def blend(target, src, mask):

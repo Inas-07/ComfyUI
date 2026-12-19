@@ -81,7 +81,7 @@ class FoldCanvas(Base):
             viz[m>0] = .55*viz[m>0]+.45*np.array([255,55,79])
             blend(viz,ink[:,:,:3],ink[:,:,3])
             return tensor(m), (ink, demo["moves"]), tensor(viz)
-        edit, _, _, (ink,_), _, preview = Brush().run(原图,透明遮罩,FREE,笔迹,graph=graph,uid=uid)
+        edit, _, _, (ink,_), _, preview, *_ = Brush().run(原图,透明遮罩,FREE,笔迹,graph=graph,uid=uid)
         moves = move_list(json.loads(笔迹).get("moves",[]),w,h)
         return edit, (ink, moves), preview
 

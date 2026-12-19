@@ -8,7 +8,7 @@ import unittest
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from transitions import BoundaryBand, RegionGuide, INNER, OUTER, BOTH, DIRECT, HEM, PLAIN, PIPING, SHADOW
+from transitions import BoundaryBand, RegionGuide, brush_seam, INNER, OUTER, BOTH, DIRECT, HEM, PLAIN, PIPING, SHADOW
 
 
 class Boundaries(unittest.TestCase):
@@ -18,6 +18,32 @@ class Boundaries(unittest.TestCase):
         self.allow = torch.ones_like(self.subject)
         self.protect = torch.zeros_like(self.allow)
         self.protect[:,:,45:] = .01
+
+    def test_b02_auto_matches_outer_band_and_manual_stays_inside_red(self):
+        red = (self.allow[0]*255).byte().numpy()
+        red[:,45:] = 0
+        orange = (self.subject[0]*255).byte().numpy()
+        auto = brush_seam(red, orange, {"width":5, "fade":2})
+        old = BoundaryBand().run(self.subject,self.allow,OUTER,5,2,self.protect)[0]
+        self.assertTrue(torch.equal(torch.from_numpy(auto),old[0]))
+        self.assertEqual(auto[1,20],0)
+        manual = red.copy()
+        manual[:,:] = 255
+        permitted = brush_seam(red,orange,{},manual)
+        self.assertEqual(permitted[1,20],1)
+        self.assertEqual(permitted[22,20],0)
+        self.assertFalse(permitted[:,45:].any())
+        self.assertFalse(brush_seam(red,orange,{},manual*0).any())
+        self.assertFalse(brush_seam(red,orange*0,{}).any())
+
+    def test_disabled_guide_is_a_true_passthrough(self):
+        image=torch.ones(1,48,64,3)
+        prior=["existing prompt"]
+        result,cond,preview=RegionGuide().run(
+            image,self.allow,prior,None,"不会执行翻译",1,HEM,5,.7,self.subject,启用衔接=False)
+        self.assertIs(result,image)
+        self.assertIs(cond,prior)
+        self.assertFalse(preview.any())
 
     def test_sides_and_clipping(self):
         outer,inner,both = [BoundaryBand().run(self.subject,self.allow,k,5,0,self.protect)[0]
