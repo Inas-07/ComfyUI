@@ -1,3 +1,5 @@
+import {reviewImages} from "./version_preview.mjs";
+
 export const path="/character_atelier/versions";
 export const workflows={folds:"褶皱控制",xixi:"molotov"};
 export const editorType=type=>type==="AtelierSave"||type==="AtelierExchange";
@@ -64,9 +66,9 @@ export function loadLibraryStyle(){
     css.rel="stylesheet";css.href=new URL("./versions.css",import.meta.url).href;
   }
 }
-function sheet(caption,compact=false){
+function sheet(caption,review=false){
   loadLibraryStyle();
-  const d=el(document.body,"dialog","av"+(compact?" av-small":""));
+  const d=el(document.body,"dialog","av"+(review?" av-review":""));
   d.setAttribute("aria-label",caption);
   const head=el(d,"header");
   el(head,"strong","",caption);
@@ -91,12 +93,19 @@ function picture(parent,api,row,index,input=false){
 }
 async function decide(api,row,beforeRun){
   const {d,close}=sheet(beforeRun?"运行前 · 上一次成品要留档吗？":"留档后继续修图",true);
-  el(d,"p","",workflows[row.kind]+"　"+stamp(row)+"　共 "+row.images.length+" 张 · 将保存全部成品、输入与本次工作流参数。");
-  const strip=el(d,"div","av-strip");
-  row.images.forEach((_,i)=>picture(strip,api,row,i));
-  const values=form(d,row);
-  el(d,"p","av-muted",beforeRun?"不留档只放弃这次版本记录，output 原文件保留。":"续修会从本次版本的所选图片创建分支。");
+  const body=el(d,"div","av-review-body");
+  const host=el(body,"section","av-review-view"),side=el(body,"aside","av-review-side");
+  const items=row.images.map((image,i)=>({name:image.name,url:asset(api,row,i)}));
+  el(side,"small","av-muted",workflows[row.kind]+"　·　"+stamp(row));
+  el(side,"h2","","本批成品 · "+items.length+" 张");
+  reviewImages({dialog:d,host,side,items,crop:row.crop,el,action});
+  const fields=el(side,"div","av-review-fields");
+  el(fields,"p","","整批留档");
+  el(fields,"small","av-muted","保存全部成品、输入和工作流参数。");
+  const values=form(fields,row);
+  el(fields,"p","av-muted",beforeRun?"不留档只放弃版本记录，output 原文件保留。":"切换预览不改变已选的续修图片。");
   const foot=el(d,"footer");
+  el(foot,"small","av-muted","滚轮缩放 · 拖动平移 · 双击切换原始尺寸"+(items.length>1?" · ← → 切换图片":""));
   let busy=false,answer=null;
   const done=new Promise(resolve=>d.addEventListener("close",()=>resolve(answer),{once:true}));
   d.oncancel=e=>{if(busy)e.preventDefault()};
