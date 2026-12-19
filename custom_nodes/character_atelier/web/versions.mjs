@@ -6,13 +6,16 @@ export const asset=(api,row,index,input=false)=>api.apiURL(path+"/"+row.id+"/"+(
 export const primary=row=>row.inputs.findIndex(image=>image.node===row.primary);
 export const stamp=row=>new Date(row.created).toLocaleString("zh-CN",{hour12:false,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
 export const title=row=>row.title||workflows[row.kind]+" · "+stamp(row);
+export const libraryEvents=new EventTarget();
 
 export async function service(api,action="",data){
   const r=await api.fetchApi(path+(action?"/"+action:""),data?{
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)
   }:{cache:"no-store"});
   if(!r.ok)throw Error(r.status===404?"请重启后端加载图像版本库。":(await r.text()).slice(0,320));
-  return r.json();
+  const result=await r.json();
+  if(action==="commit"||action==="skip")libraryEvents.dispatchEvent(new Event("change"));
+  return result;
 }
 
 // Siblings reference a specific output of their parent, never a mutable filename.
@@ -55,11 +58,14 @@ export function action(parent,caption,fn,cls=""){
   };
   return b;
 }
-function sheet(caption,compact=false){
+export function loadLibraryStyle(){
   if(!document.querySelector("#atelier-versions-style")){
     const css=el(document.head,"link");css.id="atelier-versions-style";
     css.rel="stylesheet";css.href=new URL("./versions.css",import.meta.url).href;
   }
+}
+function sheet(caption,compact=false){
+  loadLibraryStyle();
   const d=el(document.body,"dialog","av"+(compact?" av-small":""));
   d.setAttribute("aria-label",caption);
   const head=el(d,"header");
@@ -146,21 +152,16 @@ export async function archiveCurrent(api,node){
   return decide(api,draft,false);
 }
 
-export async function openLibrary({api,app,node,send,preferred,historyFirst=false}){
-  let data=await service(api);
-  const {d,head,close}=sheet("图像版本树");
-  const layout=el(d,"div","av-layout"),nav=el(layout,"aside","av-nav"),body=el(layout,"section","av-detail");
-  const tip=el(d,"div","av-tooltip");tip.hidden=true;
-  const drafts=new Map(),picks=new Map();
-  let current,locked=false,readFields;
-  const hide=()=>tip.hidden=true;
+export function createVersionTree({d,nav,api,select,retry,sidebar=false}){
+  const tip=el(d,"div","av-tooltip");
+  const floating=sidebar&&typeof tip.showPopover==="function";
+  if(floating)tip.popover="manual";
+  else tip.hidden=true;
+  const hide=()=>{
+    if(floating){if(tip.matches(":popover-open"))tip.hidePopover()}
+    else tip.hidden=true;
+  };
   nav.addEventListener("scroll",hide);
-  d.oncancel=e=>{if(locked)e.preventDefault()};
-  async function work(fn){
-    if(locked)return;
-    locked=true;layout.inert=true;close.disabled=true;hide();
-    try{await fn()}finally{close.disabled=false;layout.inert=false;locked=false}
-  }
   function tooltip(b,row,rootIndex){
     function show(){
       const root=rootIndex!==undefined;
@@ -172,9 +173,13 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
       else row.images.slice(0,6).forEach((_,i)=>picture(strip,api,row,i));
       if(!root&&row.images.length>6)el(tip,"small","","另有 "+(row.images.length-6)+" 张，点击查看全部");
       if(!root&&row.note)el(tip,"p","",row.note.slice(0,140));
-      tip.hidden=false;
-      const box=b.getBoundingClientRect(),host=d.getBoundingClientRect();
-      tip.style.left=Math.min(box.right-host.left+6,host.width-tip.offsetWidth-12)+"px";
+      if(floating)tip.showPopover();
+      else tip.hidden=false;
+      const box=b.getBoundingClientRect();
+      const host=floating?{left:0,top:0,width:innerWidth,height:innerHeight}:d.getBoundingClientRect();
+      const right=box.right-host.left+6;
+      const left=right+tip.offsetWidth<host.width?right:box.left-host.left-tip.offsetWidth-6;
+      tip.style.left=Math.max(8,Math.min(left,host.width-tip.offsetWidth-8))+"px";
       tip.style.top=Math.max(8,Math.min(box.top-host.top,host.height-tip.offsetHeight-12))+"px";
     }
     b.addEventListener("mouseenter",show);b.addEventListener("mouseleave",hide);
@@ -182,7 +187,7 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
   }
   function treeNode(parent,branch){
     const {row,children=[]}=branch;
-    const li=el(parent,"li"),b=action(li,"",()=>show(row),"av-row");
+    const li=el(parent,"li"),b=action(li,"",()=>{hide();return select(row)},"av-row");
     b.dataset.key=row.id;b.setAttribute("aria-label",title(row));
     picture(b,api,row,0);
     const box=el(b,"div");
@@ -195,28 +200,65 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
       for(const child of children)treeNode(list,child);
     }
   }
-  function drawTree(focus){
+  function render(data){
+    hide();
+    const collapsed=new Set(Array.from(nav.querySelectorAll("details:not([open])"),n=>n.dataset.root));
     nav.replaceChildren();
-    if(data.warnings.length){
+    if(data.warnings?.length){
       el(nav,"p","av-warning","暂存失败 · "+data.warnings[0]);
-      action(nav,"重试暂存",()=>work(async()=>{await service(api,"retry",{});await reload()}));
+      action(nav,"重试暂存",retry);
     }
-    el(nav,"h3","","待留档　"+data.pending.length);
+    const section=el(nav,"details","av-inbox");
+    section.dataset.root="pending";
+    const compact=sidebar&&!nav.dataset.loaded&&data.pending.length>3&&data.versions.length;
+    section.open=!compact&&!collapsed.has("pending");
+    nav.dataset.loaded="true";
+    el(section,"summary","","待留档　"+data.pending.length);
     if(data.pending.length){
-      const pending=el(nav,"ul","av-pending");
+      const pending=el(section,"ul","av-pending");
       for(const row of data.pending)treeNode(pending,{row});
-    }else el(nav,"p","av-muted","当前没有待处理的成品");
+    }else el(section,"p","av-muted","当前没有待处理的成品");
     el(nav,"h3","","续修树　"+data.versions.length+" 个版本");
     for(const root of forest(data.versions)){
-      const details=el(nav,"details","av-root");details.open=true;
+      const details=el(nav,"details","av-root");
+      details.dataset.root=root.image?.sha256||root.row.id;
+      details.open=!collapsed.has(details.dataset.root);
       const summary=el(details,"summary");
       el(summary,"strong","",root.image?.name||"独立输入");
       if(root.image)tooltip(summary,root.row,root.index);
       const list=el(details,"ul","av-branches");
       for(const branch of root.children)treeNode(list,branch);
     }
-    const all=[...data.pending,...data.versions];
-    const row=all.find(v=>v.id===focus)||currentRun(data,node)||data.pending.find(v=>v.kind===workflowKind(node))||all[0];
+    if(sidebar&&!data.versions.length)el(nav,"p","av-muted","留档后，版本会按原图归组显示。");
+  }
+  return {render,hide};
+}
+
+export function chooseVersion(data,node,focus){
+  const all=[...data.pending,...data.versions];
+  const requested=all.find(v=>v.id===focus);
+  if(requested)return requested;
+  if(!node)return data.versions[0]||data.pending[0];
+  return currentRun(data,node)||data.pending.find(v=>v.kind===workflowKind(node))||all[0];
+}
+
+export async function openLibrary({api,app,node,send,preferred,historyFirst=false}){
+  let data=await service(api);
+  const {d,head,close}=sheet("图像版本树");
+  const layout=el(d,"div","av-layout"),nav=el(layout,"aside","av-nav"),body=el(layout,"section","av-detail");
+  const drafts=new Map(),picks=new Map();
+  let current,locked=false,readFields;
+  d.oncancel=e=>{if(locked)e.preventDefault()};
+  async function work(fn){
+    if(locked)return;
+    locked=true;layout.inert=true;close.disabled=true;hide();
+    try{await fn()}finally{close.disabled=false;layout.inert=false;locked=false}
+  }
+  const {render,hide}=createVersionTree({d,nav,api,select:show,
+    retry:()=>work(async()=>{await service(api,"retry",{});await reload()})});
+  function drawTree(focus){
+    render(data);
+    const row=chooseVersion(data,node,focus);
     if(row)show(row);
     else {
       current=null;body.replaceChildren();readFields=null;
@@ -234,7 +276,10 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
     const pending=!row.archived;
     for(const b of nav.querySelectorAll(".av-row")){
       b.setAttribute("aria-current",String(b.dataset.key===row.id));
-      if(b.dataset.key===row.id)b.scrollIntoView({block:"nearest",inline:"nearest"});
+      if(b.dataset.key===row.id){
+        b.closest("details").open=true;
+        b.scrollIntoView({block:"nearest",inline:"nearest"});
+      }
     }
     body.replaceChildren();
     const top=el(body,"div","av-heading");

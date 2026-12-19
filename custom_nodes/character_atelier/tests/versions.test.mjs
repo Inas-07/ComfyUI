@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {forest,currentRun} from "../web/versions.mjs";
+import {forest,currentRun,chooseVersion,service,libraryEvents} from "../web/versions.mjs";
 
 function row(id,created,source,parent=null){
   return {id,kind:"xixi",workflowId:"portrait",primary:"1",created,parent,
@@ -35,4 +35,31 @@ test("queue guard targets just the latest undecided run of this workflow",()=>{
   assert.equal(currentRun(data,output),undefined);
   data.pending.unshift(row("new",6,"e"));
   assert.equal(currentRun(data,output).id,"new");
+});
+
+test("sidebar opens the chosen row without a save node, including on an empty canvas",()=>{
+  const saved=row("saved",1,"abc"),draft=row("draft",2,"abc");
+  const data={pending:[draft],versions:[saved]};
+  assert.equal(chooseVersion(data),saved);
+  assert.equal(chooseVersion(data,undefined,draft.id),draft);
+  assert.equal(chooseVersion(data,{type:"AtelierSave",graph:{id:"portrait"}}),draft);
+  assert.equal(chooseVersion({pending:[draft],versions:[]}),draft);
+  assert.equal(chooseVersion({pending:[],versions:[]}),undefined);
+});
+
+test("the open sidebar receives changes only after successful library mutations",async()=>{
+  let count=0;
+  const change=()=>count++;
+  libraryEvents.addEventListener("change",change);
+  try{
+    const api={fetchApi:async()=>({ok:true,json:async()=>true})};
+    await service(api);
+    await service(api,"transfer",{id:"a",index:0});
+    assert.equal(count,0);
+    await service(api,"commit",{id:"a"});
+    await service(api,"skip",{id:"b"});
+    api.fetchApi=async()=>({ok:false,status:400,text:async()=>"not saved"});
+    await assert.rejects(service(api,"commit",{id:"c"}),/not saved/);
+    assert.equal(count,2);
+  }finally{libraryEvents.removeEventListener("change",change)}
 });

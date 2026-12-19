@@ -29,6 +29,8 @@
 .av-root summary{padding:6px;color:#b9ccd8;overflow-wrap:anywhere;font-size:13px}
 .av .av-row{display:flex;align-items:center;gap:10px;width:100%;min-width:172px;text-align:left;border:1px solid transparent;background:#202b37;padding:7px;line-height:1.45}
 .av .av-pending li+li{margin-top:5px}
+.av .av-inbox>summary{margin:15px 3px 9px;font-size:13px;color:#b8cedc;font-weight:bold}
+.av .av-inbox>summary:hover{background:transparent;color:#a0eddd}
 .av .av-row:hover{border-color:#648399;background:#253745}
 .av .av-row[aria-current=true]{border-color:#4cc7b5;background:#193b3d}
 .av-row img{width:44px;height:48px;object-fit:contain;background:#111921;border-radius:5px}
@@ -67,4 +69,16 @@
 .av-small footer{justify-content:flex-end}
 .av-small .av-strip{min-height:132px}
 .av-small .av-strip img{flex-shrink:0}
+.av-branch-icon{display:inline-block;width:1.12em;height:1.12em;background:currentColor;mask:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Ccircle cx='6' cy='5' r='2.6'/%3E%3Ccircle cx='6' cy='19' r='2.6'/%3E%3Ccircle cx='18' cy='6' r='2.6'/%3E%3Cpath d='M6 7.6v8.8M8.5 18C15 18 18 15 18 8.6'/%3E%3C/svg%3E")}
+.sidebar-content-container>div:has(>.av-dock){height:100%}
+.av.av-dock{display:flex;flex-direction:column;position:relative;width:100%;height:100%;max-width:none;max-height:none;min-height:0;border:0;border-radius:0;box-shadow:none}
+.av-dock header{padding:13px 11px;gap:6px}
+.av-dock header strong{margin-right:auto;font-size:15px}
+.av-dock header button{font-size:12px;padding:4px 8px}
+.av-dock .av-nav{flex:1;min-height:0;padding:0 10px 15px;border:0}
+.av-dock .av-row{gap:8px;padding:6px}
+.av-dock .av-row img{width:40px;height:46px}
+.av-dock .av-root summary{font-size:12px}
+.av-dock .av-tooltip[popover]{position:fixed;inset:auto;margin:0;color:#eaf1f7}
+.av-side-status{padding:9px 12px;color:#a9bccd;font-size:12px;overflow-wrap:anywhere;border-top:1px solid #354350}
 @media(max-width:850px){.av-layout{display:flex;flex-direction:column;overflow:auto}.av-nav{max-height:32vh;flex-shrink:0}.av .av-detail{overflow:visible}.av-gallery{min-height:280px}.av-fields{display:flex;flex-direction:column}.av header .av-chip{display:none}}

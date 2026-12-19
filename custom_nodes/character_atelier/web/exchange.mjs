@@ -36,8 +36,8 @@ function setInput(graph,name){
 }
 
 
-export function exchangeControls({node,app,api,btn,onResult,fileURL,widget,set,source}){
-  onResult(data=>{node.caRun=data.atelier_run?.[0]});
+// Sidebar and save nodes share one handoff path, even on an empty canvas.
+export function showVersions(app,api,{node,preferred,historyFirst=false}={}){
   async function send(row,index,dest,open){
     let graph=open?await api.getUserData("workflows/"+workflows[dest]+".json"):null;
     if(graph?.status===404&&dest==="xixi")graph=await api.getUserData("workflows/嘻嘻.json");
@@ -52,9 +52,13 @@ export function exchangeControls({node,app,api,btn,onResult,fileURL,widget,set,s
       await app.loadGraphData(target,true,true,workflows[dest]+" · 续修 "+name.slice(8,16));
     }
   }
-  const library=()=>openLibrary({node,app,api,send,preferred:node.caRun});
-  btn("图像版本树 · 回看与续修",()=>openLibrary({node,app,api,send,historyFirst:true}));
-  btn("选成品 · 留档 / 发送",library);
+  return openLibrary({node,app,api,send,preferred,historyFirst});
+}
+
+export function exchangeControls({node,app,api,btn,onResult,fileURL,widget,set,source}){
+  onResult(data=>{node.caRun=data.atelier_run?.[0]});
+  btn("图像版本树 · 回看与续修",()=>showVersions(app,api,{node,historyFirst:true}));
+  btn("选成品 · 留档 / 发送",()=>showVersions(app,api,{node,preferred:node.caRun}));
   btn("接收上次传图",async()=>{
     const brush=ofType(node.graph,"AtelierFoldCanvas")||ofType(node.graph,"AtelierBrush");
     if(!brush)throw Error("接收需要当前工作流包含立绘选区节点。");
