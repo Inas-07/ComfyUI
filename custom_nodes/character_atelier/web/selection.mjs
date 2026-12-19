@@ -5,6 +5,29 @@ import {edgeRegions} from "./edge_regions.mjs";
 function canvas(w,h){
   return Object.assign(document.createElement("canvas"),{width:w,height:h});
 }
+
+// Drag between pixel boundaries in original image space, in either direction.
+export function dragRect([x,y],[u,v],w,h,square=false){
+  const dx=u-x,dy=v-y;
+  const span=Math.max(Math.abs(dx),Math.abs(dy));
+  const a=Math.min(square?span:Math.abs(dx),dx<0?x:w-x);
+  const b=Math.min(square?span:Math.abs(dy),dy<0?y:h-y);
+  const width=square?Math.min(a,b):a,height=square?Math.min(a,b):b;
+  return [dx<0?x-width:x,dy<0?y-height:y,width,height];
+}
+
+function shapePath(g,tool,[x,y,w,h]){
+  g.beginPath();
+  if(tool==="椭圆")g.ellipse(x+w/2,y+h/2,w/2,h/2,0,0,Math.PI*2);
+  else g.rect(x,y,w,h);
+}
+
+function shapeMask(tool,[x,y,w,h]){
+  const mask=canvas(w,h),g=mask.getContext("2d");
+  shapePath(g,tool,[0,0,w,h]);
+  g.fillStyle="#3adbff";g.fill();
+  return {mask,x,y};
+}
 export function preview(img,rect,limit=1024){
   const [x,y,w,h]=rect, k=Math.min(1,limit/Math.max(w,h));
   const c=canvas(Math.max(1,Math.round(w*k)),Math.max(1,Math.round(h*k)));
@@ -90,13 +113,14 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   }
   const info=element(strip,"output");
   const help="单击目标或拖框 · 左键补选，右键排除 · 小配饰建议拖框 · 青色为预览";
+  let regular="",drag=null;
   let on=false,magnetic=false,shape=null,start=null,end=null,box=null,points=[],crop=null,channels=null,mask=null,rev=0,req=null,pending=false;
   const lasso=magneticLasso(img,ui.view,()=>+magnet.value,piece=>{
     shape=piece;mask=null;
     if(shape)update();else sync();
   });
   function sync(){
-    tolerance.style.display=magnetic||engine.value!=="edge"?"none":"";
+    tolerance.style.display=regular||magnetic||engine.value!=="edge"?"none":"";
     threshold.textContent=" 容差 "+level.value;
     number.textContent=" 外扩 "+slider.value+" px";
     radiusText.textContent=" 吸附 "+magnet.value+" px";
@@ -109,17 +133,21 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   }
   function clear(){
     rev++;req?.abort();req=null;pending=false;box=start=end=crop=channels=mask=null;
-    lasso.clear();shape=null;
-    points=[];choice.value="0";polarity.value="add";info.textContent=help;sync();refresh();
+    lasso.clear();shape=drag=null;
+    points=[];choice.value="0";polarity.value="add";
+    info.textContent=regular?"拖动左键画"+regular+" · 按住 Shift 画"+(regular==="矩形"?"正方形":"正圆")+" · 右键取消预览":help;
+    sync();refresh();
   }
   function activate(tool){
     const wasMagnetic=magnetic;
-    magnetic=tool==="磁力套索";on=magnetic||tool==="智能选区";
+    regular=tool==="矩形"||tool==="椭圆"?tool:"";
+    magnetic=tool==="磁力套索";on=!!regular||magnetic||tool==="智能选区";
     if(wasMagnetic!==magnetic)slider.value=magnetic||layer?0:2;
-    engine.style.display=magnetic?"none":"";
+    engine.style.display=magnetic||regular?"none":"";
+    back.style.display=label.style.display=regular?"none":"";
     if(layer&&!wasMagnetic&&!magnetic)slider.value=0;
     range.style.display=finish.style.display=magnetic?"":"none";
-    polarity.style.display=choice.style.display=magnetic?"none":"";
+    polarity.style.display=choice.style.display=magnetic||regular?"none":"";
     back.textContent=magnetic?"撤回锚点":"撤回点";
     strip.style.display=on?"flex":"none";ui.cursor=on?"crosshair":"";
     cv.style.cursor=ui.pan?"grab":ui.cursor;
@@ -210,6 +238,7 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   cv.oncontextmenu=e=>{if(on)e.preventDefault()};
   cv.ondblclick=e=>{if(magnetic&&e.button===0)lasso.close(e.altKey)};
   d.addEventListener("keydown",e=>{
+    if(regular&&mask&&e.key==="Escape"){e.preventDefault();clear();return}
     if(layer&&on&&mask&&e.key==="Delete"&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&
         !e.target.closest("input,select,textarea,[contenteditable]")){
       e.preventDefault();
@@ -232,19 +261,40 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
       if(box)return region(w,h,box);
       if(mask)return mask;
     },
-    get marked(){return !!(box||points.length||lasso.count)},
+    get marked(){return !!(box||points.length||lasso.count||regular&&mask)},
     get replace(){return on&&op.value==="replace"&&!!(mask||lasso.count)},
     hover(p,e){return magnetic&&lasso.hover(p,e)},
     start(p,e){
+      if(regular){
+        if(e.button===2){clear();return}
+        if(e.button!==0||p[0]<0||p[1]<0||p[0]>w||p[1]>h)return;
+        start=p.map(Math.round);drag=null;
+        return;
+      }
       if(magnetic){lasso.start(p,e);return}
       if(p[0]<0||p[1]<0||p[0]>=w||p[1]>=h)return;
       start=clip(p);end=null;
       start.push(e.button===2||e.altKey||polarity.value==="remove"?0:1);
     },
-    move(p,e){if(magnetic)lasso.move(p,e);else if(start)end=clip(p)},
+    move(p,e){
+      if(regular&&start){
+        drag=dragRect(start,p.map(Math.round),w,h,e.shiftKey);
+        info.textContent=regular+" · "+drag[2]+" × "+drag[3]+" px";
+      }else if(magnetic)lasso.move(p,e);
+      else if(start)end=clip(p);
+    },
     end(){
       if(magnetic){lasso.end();return}
       if(!start)return;
+      if(regular){
+        start=null;
+        if(drag&&drag[2]&&drag[3])mask=shapeMask(regular,drag);
+        drag=null;
+        if(!mask){clear();return}
+        info.textContent=regular+" · "+mask.mask.width+" × "+mask.mask.height+" px · 可重新拖选、采纳选区"+
+          (layer?"或按 Delete 擦除范围内的本层内容。":"或右键取消。");
+        sync();return;
+      }
       const [a,b,l]=start,[r,t]=end||start;start=end=null;
       if(Math.abs(a-r)>=5&&Math.abs(b-t)>=5){
         box=[Math.min(a,r),Math.min(b,t),Math.max(a,r),Math.max(b,t)];
@@ -261,6 +311,13 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
     draw(g,k){
       if(!on)return;
       g.save();
+      if(drag){
+        shapePath(g,regular,drag);
+        g.fillStyle="rgba(58,219,255,.45)";g.fill();
+        g.lineWidth=3/k;g.strokeStyle="#142331";g.stroke();
+        g.setLineDash([6/k,4/k]);g.lineWidth=1.6/k;g.strokeStyle="#c9f8ff";g.stroke();
+        g.restore();return;
+      }
       if(mask){g.globalAlpha=.7;g.drawImage(mask.mask,mask.x,mask.y)}
       g.globalAlpha=1;g.lineWidth=1.8/k;
       if(magnetic){lasso.draw(g,k);g.restore();return}

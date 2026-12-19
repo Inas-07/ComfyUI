@@ -3,6 +3,34 @@ import assert from "node:assert/strict";
 import {edgeRegions} from "../web/edge_regions.mjs";
 import {MaskLayer,scopeFor,splitPixel} from "../web/mask_layers.mjs";
 import {maskStore,restoreMask} from "../web/mask_store.mjs";
+import {dragRect} from "../web/selection.mjs";
+import {stripeLayer,describeCoverage} from "../web/layer_peek.mjs";
+
+test("drag selections normalize direction, clip to image bounds and constrain both axes",()=>{
+  assert.deepEqual(dragRect([42,31],[2,1],60,40),[2,1,40,30]);
+  assert.deepEqual(dragRect([6,5],[90,-3],60,40),[6,0,54,5]);
+  assert.deepEqual(dragRect([40,30],[25,22],60,40,true),[25,15,15,15]);
+  assert.deepEqual(dragRect([40,30],[90,32],60,40,true),[40,30,10,10]);
+  assert.deepEqual(dragRect([0,0],[60,40],60,40),[0,0,60,40]);
+});
+
+test("every overlap shows all and only its own colors with equal stripe widths",()=>{
+  for(let bits=1;bits<=7;bits++){
+    const counts=[0,0,0];
+    for(let x=0;x<36;x++){
+      const layer=stripeLayer(bits,x,3);
+      assert.equal(layer,stripeLayer(bits,x+1,2));
+      counts[layer]++;
+    }
+    const selected=[0,1,2].filter(i=>bits&(1<<i));
+    for(let i=0;i<3;i++)assert.equal(counts[i],selected.includes(i)?36/selected.length:0);
+  }
+  assert.equal(stripeLayer(0,0,0),undefined);
+  assert.match(describeCoverage(3,255),/橙色新皮肤优先/);
+  assert.match(describeCoverage(7,255),/红色重绘.*橙色新皮肤.*绿色保护优先/);
+  assert.match(describeCoverage(5,249),/红色重绘优先/);
+  assert.match(describeCoverage(7,0),/透明背景受保护/);
+});
 
 function flood(bytes,seeds,box=null){
   const rgba=Uint8ClampedArray.from(bytes.flatMap(x=>x==null?[0,0,0,0]:[x,x,x,255]));

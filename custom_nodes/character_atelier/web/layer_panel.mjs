@@ -2,6 +2,7 @@ import {RedMask,OrangeMask,GreenMask,standalone,roles,scopeFor} from "./mask_lay
 import {memoryKey,validTones} from "./skin_match.mjs";
 import {smartPicker} from "./selection.mjs";
 import {maskStore} from "./mask_store.mjs";
+import {layerPeek} from "./layer_peek.mjs";
 
 const make=(w,h)=>Object.assign(document.createElement("canvas"),{width:w,height:h});
 const ctx=c=>c.getContext("2d",{willReadFrequently:true});
@@ -15,6 +16,16 @@ const css=`
 .ca-native .am-card small,.ca-native .am-aside small{display:block;color:#bbc8d9;font-size:12px}
 .ca-native .am-pane{min-width:0;outline:none}
 .ca-native .am-pane[hidden]{display:none}
+.ca-native .am-inspect{display:flex;gap:9px;align-items:center;min-width:0;flex:1;margin:0 10px;font-size:13px;white-space:nowrap;color:#bfcede}
+.ca-native .am-inspect b{padding:3px 8px;border:1px solid #4a596b;border-radius:5px;background:#252e3a;color:#e4eef9}
+.ca-native .am-inspect span{overflow:hidden;text-overflow:ellipsis}
+.ca-native.am-peeking .am-inspect b{color:#a0f6fb;border-color:#378e9a;background:#163b44}
+.ca-native.am-peeking .am-inspect span{color:#fff;font-weight:bold}
+.ca-native.am-peeking :is(button,select,input){pointer-events:none;opacity:.55}
+.ca-native.am-peeking .am-pane canvas{cursor:crosshair!important;outline:2px solid #61c5cd}
+.ca-native.am-peeking footer span{display:none}
+.ca-native.am-peeking footer:before{content:"只读预览 · 松开任一键返回编辑";margin-right:auto;color:#9ceaf2}
+.ca-native.am-peeking .ca-smart output{visibility:hidden}
 .ca-native .am-pane canvas{height:clamp(245px,100vh - 336px,740px);cursor:crosshair}
 .ca-native .am-pane nav{margin:0 0 9px;gap:6px}
 .ca-native .am-pane nav button,.ca-native .am-pane nav select{padding:5px 9px}
@@ -79,7 +90,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
   persistence.textContent=store?"按原图保存":"请另存工作流";
   const layout=element(d,"div");layout.className="am-layout";d.append(foot);
   const aside=element(layout,"aside");aside.className="am-aside";
-  let active,mode="画笔",overlay=true,tip,stroke,pixels,timer,dirty=false,revision=0,finished=false;
+  let active,peek,mode="画笔",overlay=true,tip,stroke,pixels,timer,dirty=false,revision=0,finished=false;
   const original=()=>{
     if(!pixels){const c=ctx(make(w,h));c.drawImage(img,0,0);pixels=c.getImageData(0,0,w,h).data}
     return pixels;
@@ -238,7 +249,9 @@ export async function editLayers(node,api,helpers,startSmart=false){
     }
     const refresh=l.refresh=viewport(u,w,h,(g,k)=>{
       g.drawImage(img,0,0);
-      if(!overlay||active!==l)return;
+      if(active!==l)return;
+      if(peek?.active){peek.draw(g);return}
+      if(!overlay)return;
       if(!l.picker?.replace)l.draw(g);
       l.picker?.draw(g,k);
       if(!tip||!["画笔","橡皮","草图"].includes(mode))return;
@@ -317,6 +330,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
   layers.forEach(create);updateTone();
   const legend=element(aside,"small","点缩略图切换图层。滚轮缩放，空格拖动。画笔模式下右键擦除。");
   if(single)legend.textContent="单独输出当前蒙版，可接其他工作流。";
+  else peek=layerPeek({d,head,layers,current:()=>active,original,element,restoreTip:p=>{tip=p}});
   select(layers[0]);
   for(const layer of layers)layer.tool("画笔");
   if(startSmart)active.tool("智能选区");

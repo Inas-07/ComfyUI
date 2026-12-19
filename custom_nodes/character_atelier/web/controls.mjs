@@ -277,7 +277,7 @@ async function paint(node,api,auto=false){
     return box;
   });
   const tools={};
-  const modes=["智能选区","磁力套索","修改","草图","推移","橡皮","移动"];
+  const modes=["智能选区","磁力套索","矩形","椭圆","修改","草图","推移","橡皮","移动"];
   for(const name of modes){
     tools[name]=button(bar,name,()=>{
       if(smart.active&&name===mode)return;

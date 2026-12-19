@@ -52,7 +52,7 @@ export class MaskLayer{
   constructor(w,h,index,title,hint){
     Object.assign(this,{w,h,index,title,hint,role:roles[index],color:palette[index]});
     this.mask=canvas(w,h);this.history=[];this.future=[];this.size=index===2?12:16;
-    this.tools=["画笔","橡皮","智能选区","磁力套索","移动"];
+    this.tools=["画笔","橡皮","矩形","椭圆","智能选区","磁力套索","移动"];
   }
   load(data,version){
     const g=ctx(this.mask);
@@ -96,7 +96,7 @@ export class MaskLayer{
 export class RedMask extends MaskLayer{
   constructor(w,h){
     super(w,h,0,"红色 · 局部重绘","普通修改、配饰、草图。生成时可参考绿色肤色。");
-    this.ink=canvas(w,h);this.tools.splice(4,0,"草图","领带","绳索");
+    this.ink=canvas(w,h);this.tools.splice(-1,0,"草图","领带","绳索");
   }
   freeze(){super.freeze();this.initialInk=canvas(this.w,this.h);ctx(this.initialInk).drawImage(this.ink,0,0)}
   reset(){
