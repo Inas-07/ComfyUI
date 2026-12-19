@@ -4,6 +4,8 @@ import {readPalette} from "./skin.mjs";
 import {smartPicker,paintSelection,preview,png} from "./selection.mjs";
 import {captionControls,encodeOptions} from "./caption.mjs";
 import {maskStore,restoreMask} from "./mask_store.mjs";
+import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
+import {exchangeControls,seedControls} from "./exchange.mjs";
 
 const widget=(n,k)=>n?.widgets?.find(w=>w.name===k);
 const value=(n,k)=>widget(n,k)?.value;
@@ -154,25 +156,29 @@ function pack(layers,w,h) {
   g.putImageData(m,0,0);return c.toDataURL().split(",")[1]
 }
 async function paint(node,api,auto=false){
+  const folds=node.type==="AtelierFoldCanvas";
   const id=value(source(node),"image");
   if(!id)throw Error("请连接到加载图像节点并选好原图。");
   const img=await image(fileURL(api,id)),w=img.width,h=img.height;
   if(w*h>25000000)throw Error("请使用 2500 万像素以内的立绘。");
   let base=presets[value(node,"方案")],mode="修改",overlay=true,stroke,stack=[];
   let store=null;
-  try{store=await maskStore(api,id)}catch(e){console.warn(e.message)}
+  try{store=await maskStore(api,id,folds)}catch(e){console.warn(e.message)}
   const data=value(node,"笔迹"),blank=()=>asCanvas(w,h);
   const layers=[blank(),blank(),blank(),blank()], [area,skin,ref,ink]=layers;
   const palette=["#ff374f","#ffa822","#06aa86"];
   const saved=layers.map(blank);
-  let src,sk;
-  if(base&&id==="Atelier_character.png"){
+  let src,sk,savedMoves=[],moves=[];
+  const warp=folds?warpEditor(img):null;
+  if(folds&&value(node,"方案")==="白袖示例"&&id==="Atelier_character.png"){
+    savedMoves=await sleeveDemo(img,saved[0],saved[3]);
+  }else if(base&&id==="Atelier_character.png"){
     const file=base==="soft"?"tie":base;
     src=new URL("./presets/"+file+".png",import.meta.url).href;
     sk=new URL("./presets/"+file+"-ink.png",import.meta.url).href
   }else if(!base&&data&&value(node,"方案")==="自己画选区"&&JSON.parse(data).id===id&&
       (!store||!JSON.parse(data).key||JSON.parse(data).key===store.key)){
-    const prev=JSON.parse(data);base=prev.base;
+    const prev=JSON.parse(data);base=prev.base;savedMoves=prev.moves||[];
     src="data:image/png;base64,"+prev.m;
     if(prev.ink)sk="data:image/png;base64,"+prev.ink
   }else base="";
@@ -187,26 +193,35 @@ async function paint(node,api,auto=false){
   }
   function pen(s){
     const {kind,pts,size,color}=s;
+    if(kind==="推移"){moves.push(displacement(s,w,h));return}
+    if(kind==="重置推移"){moves=[];return}
+    if(kind==="清除草图"){ctx(ink).clearRect(0,0,w,h);return}
+    if(kind==="清空"||s.op==="replace")moves=[];
     if(kind==="智能"){paintSelection(s,layers,palette);return}
     if(kind==="重取"){ctx(ref).clearRect(0,0,w,h);return}
     if(kind==="清空"){layers.forEach(c=>ctx(c).clearRect(0,0,w,h));return}
     if(kind==="领带"){necktie(s,area,ink);return}
     if(kind==="绳索"){drawCord(area,ink,pts,size,color);return}
-    for(const n of ({"橡皮":[0,1,2,3],"修改":[0],"新皮肤":[0,1],"取肤色":[2],"草图":[0,3]})[kind]){
+    for(const n of ({"橡皮":[0,1,2,3],"修改":[0],"新皮肤":[0,1],"取肤色":[2],"草图":folds?[3]:[0,3]})[kind]){
       const g=ctx(layers[n]);g.save();if(kind==="橡皮")g.globalCompositeOperation="destination-out";
       g.lineJoin=g.lineCap="round";g.lineWidth=size;g.strokeStyle=palette[n]||color;
       g.beginPath();g.moveTo(...pts[0]);for(const p of pts)g.lineTo(...p);g.stroke();g.restore()
     }
   }
-  const replay=()=>{layers.forEach((v,i)=>{ctx(v).clearRect(0,0,w,h);ctx(v).drawImage(saved[i],0,0)});stack.forEach(pen)};
+  const replay=()=>{
+    moves=savedMoves.slice();
+    layers.forEach((v,i)=>{ctx(v).clearRect(0,0,w,h);ctx(v).drawImage(saved[i],0,0)});
+    stack.forEach(pen);
+    if(mode==="推移")warp.rebuild(moves);
+  };
   replay();
-  const ui=panel("画选区 · 红色修改　橙色新皮肤　绿色取色并锁定"),{bar,foot,msg,d}=ui;
+  const ui=panel(folds?"衣物编辑 · 红色选区　草图引导　推移原褶":"画选区 · 红色修改　橙色新皮肤　绿色取色并锁定"),{bar,foot,msg,d}=ui;
   const persistence=element(ui.head,"small");
   persistence.style.color="#85d9ce";
   ui.head.querySelector("button").before(persistence);
   persistence.textContent=store?"按原图自动保存":"存储不可用 · 请另存工作流";
   let smart,tip=null;
-  const showTip=()=>mode==="修改"||mode==="橡皮";
+  const showTip=()=>mode==="修改"||mode==="橡皮"||mode==="推移"||(folds&&mode==="草图");
   function brushPreview(g,k){
     if(!tip||!showTip())return;
     const erase=mode==="橡皮",diameter=stroke?.size??Number(size.value);
@@ -226,10 +241,13 @@ async function paint(node,api,auto=false){
   ui.preserveView=true;
   ui.initialView=()=>smart?.active?[0,0,w,h]:null;
   const refresh=viewport(ui,w,h,(g,k)=>{
+    if(mode==="推移"&&overlay){
+      warp.draw(g,stroke,k);g.globalAlpha=.09;g.drawImage(area,0,0);brushPreview(g,k);return
+    }
     g.drawImage(img,0,0);if(!overlay){brushPreview(g,k);return}
     for(const layer of layers){
       if(smart?.replace&&layer!==ref)continue;
-      g.globalAlpha=layer===ink?1:.57;g.drawImage(layer,0,0)
+      g.globalAlpha=layer===ink?1:(folds&&mode==="草图"?.16:.57);g.drawImage(layer,0,0)
     }
     smart?.draw(g,k);
     brushPreview(g,k);
@@ -242,7 +260,9 @@ async function paint(node,api,auto=false){
     return box;
   });
   const tools={};
-  for(const name of ["智能选区","磁力套索","修改","新皮肤","取肤色","草图","领带","绳索","橡皮","移动"]){
+  const modes=folds?["智能选区","磁力套索","修改","草图","推移","橡皮","移动"]:
+    ["智能选区","磁力套索","修改","新皮肤","取肤色","草图","领带","绳索","橡皮","移动"];
+  for(const name of modes){
     tools[name]=button(bar,name,()=>{
       if(smart.active&&name===mode)return;
       if(smart.active&&smart.marked)smart.take();
@@ -253,16 +273,26 @@ async function paint(node,api,auto=false){
       if(mode==="领带")size.value=Math.round(Math.min(w,h)/36);
       if(mode==="绳索"){size.value=8;color.value="#bb1931"}
       if(mode==="取肤色")size.value=12;
+      if(folds&&mode==="草图"){size.value=3;color.value="#6f6b86"}
+      if(folds&&mode==="修改")size.value=16;
+      if(mode==="推移"){size.value=100;warp.rebuild(moves)}
       for(const el of [color,size,px])el.style.display=smart.active?"none":"";
+      if(folds&&mode!=="草图")color.style.display="none";
       size.oninput();status();refresh()
     })
   }
   const color=element(bar,"input");color.type="color";color.value="#252333";color.title="草图和绳索颜色";
   const size=element(bar,"input");Object.assign(size,{type:"range",min:1,max:180,value:16});
+  if(folds)size.max=420;
   const px=element(bar,"label");size.oninput=()=>px.textContent=size.value+" px";size.oninput();
   const status=()=>{
     if(mode==="磁力套索"){
       msg.textContent="滚轮缩放 · 空格拖动平移 · Backspace 撤点 · Esc 放弃当前路径";
+      return;
+    }
+    if(folds){
+      msg.textContent=mode==="推移"?"拖动旧折痕 · 圆圈为影响直径 · 预览强度 1 · 最终只回贴红区 · 已推移 "+moves.length+" 次":
+        "红色涂衣料，草图画方向。推移独立保存，原图 / 选区可看原画。";
       return;
     }
     const r=ctx(ref).getImageData(0,0,w,h).data;
@@ -282,7 +312,7 @@ async function paint(node,api,auto=false){
     const reset=stack.findLastIndex(s=>s.kind==="清空"||s.op==="replace");
     const active=stack.slice(reset+1);
     const task=(reset<0&&base)||(active.some(s=>s.kind==="领带")?"tie":active.some(s=>s.kind==="绳索")?"wrap":"");
-    return {id,base:task,box,m:pack([area,skin,ref],w,h),ink:bounds(ink)?ink.toDataURL().split(",")[1]:""};
+    return {id,base:task,box,m:pack([area,skin,ref],w,h),ink:bounds(ink)?ink.toDataURL().split(",")[1]:"",...(folds?{moves}: {})};
   }
   async function saveDraft(){
     clearTimeout(timer);timer=null;
@@ -304,15 +334,18 @@ async function paint(node,api,auto=false){
   const update=()=>{replay();status();refresh();scheduleDraft()};
   smart=smartPicker({ui,img,api,refresh,button,element,hasDrawing:!!src&&value(node,"方案")==="自己画选区",
     commit:s=>{stack.push(s);update()}});
+  if(folds)d.querySelector('.ca-smart [aria-label="写入图层"]').style.display="none";
   const undo=()=>{if(smart.active&&smart.marked){smart.undo();return}stack.pop();update()};
   button(foot,"原图 / 选区",()=>{overlay=!overlay;refresh()});button(foot,"撤销",undo);
-  for(const kind of ["重取","清空"])button(foot,kind,()=>{if(kind==="清空")smart.clear();stack.push({kind});update()});
+  for(const kind of (folds?["清除草图","重置推移","清空"]:["重取","清空"]))button(foot,kind,()=>{
+    if(kind==="清空")smart.clear();stack.push({kind});update()
+  });
   d.addEventListener("keydown",e=>{if(e.ctrlKey&&e.key==="z"){e.preventDefault();undo()}});
   ui.start=(p,e)=>{overlay=true;if(smart.active){smart.start(p,e);return}
     if(e.button!==0)return;
     tip=p;
     stroke={kind:mode,pts:[p,[p[0]+.01,p[1]]],size:+size.value,color:color.value};
-    stack.push(stroke);pen(stroke)};
+    stack.push(stroke);if(mode!=="推移")pen(stroke)};
   ui.hover=(p,e)=>{
     if(!showTip())return smart.hover(p,e);
     tip=p;return true;
@@ -320,22 +353,27 @@ async function paint(node,api,auto=false){
   ui.leave=()=>{const visible=showTip()&&!!tip;tip=null;return visible};
   ui.move=(p,e)=>{if(smart.active){smart.move(p,e);return}if(!stroke)return;stroke.pts.push(p);
     tip=p;
+    if(mode==="推移")return;
     if(mode==="领带")replay();
     else pen({...stroke,kind:mode==="绳索"?"草图":mode,pts:stroke.pts.slice(-2)})};
   ui.end=()=>{if(smart.active){smart.end();return}
+    if(stroke?.kind==="推移"){
+      const [x,y,r,b]=displacement(stroke,w,h);
+      if(Math.hypot(x-r,y-b)<.5||moves.length>=160)stack.pop();
+    }
     if(stroke?.kind==="领带"&&stroke.pts.at(-1)[1]-stroke.pts[0][1]<stroke.size)stack.pop();
     stroke=null;update()};
   button(foot,"应用到节点",async b=>{
     if(smart.active&&smart.marked)smart.take();
     if(id!==value(source(node),"image"))throw Error("底图已经切换，请重新打开编辑器。");
-    if(!stack.length&&src&&value(node,"方案")!=="自己画选区"){d.close();return}
+    if(!stack.length&&(src||savedMoves.length)&&value(node,"方案")!=="自己画选区"){d.close();return}
     let applied=record();
     if(!applied)throw Error("请先画出修改区域。");
     finished=true;clearTimeout(timer);timer=null;
     b.disabled=true;ui.cv.style.pointerEvents="none";
     persistence.textContent="正在保存本图蒙版…";
     try{
-      store=store||await maskStore(api,id);
+      store=store||await maskStore(api,id,folds);
       applied=await store.save(applied);
     }catch(e){
       alert("本图独立保存失败，仍将应用到节点。请另存工作流以保留选区。");
@@ -427,7 +465,7 @@ async function reversePrompt(node,api){
   Object.assign(ui,{viewBar,focusLabel:"选区放大",keepVisible:true,preserveView:true,cursor:"crosshair"});
   element(d,"style",".ca-native .ca-readout{font-variant-numeric:tabular-nums;color:#96e3da;margin-left:auto}.ca-native button:disabled{opacity:.5;cursor:default}.ca-native .ca-percent{width:58px;text-align:center;font-variant-numeric:tabular-nums}");
   const ref=element(bar,"input");ref.type="file";ref.accept="image/*";ref.style.display="none";
-  const active=find(node,"Brush");
+  const active=find(node,"Brush")||find(node,"FoldCanvas");
   const id=active&&value(source(active),"image");
   const original=button(bar,"当前立绘",()=>load(fileURL(api,id),"当前立绘"));
   button(bar,"选择参考图",()=>ref.click());
@@ -573,7 +611,7 @@ async function promptOnly(node,api){
   const ui=panel("试写提示词 · 只运行本机文字模型"),{d,cv,msg,foot}=ui;cv.hidden=true;cv.style.display="none";
   const boxes=["正向","负向"].map(text=>{const l=element(d,"label",text),t=element(d,"textarea");t.setAttribute("aria-label",text);return t});
   d.append(foot);msg.textContent="正在转换。首次加载约需半分钟。";
-  const k=find(node,"Brush");
+  const k=find(node,"Brush")||find(node,"FoldCanvas");
   const base=value(k,"方案")==="自己画选区"&&value(k,"笔迹")&&JSON.parse(value(k,"笔迹")).base;
   const task=base?"draw_"+base:keyOf(k);
   const inputs={任务:task,模型名:selectedModel(node)};
@@ -598,11 +636,11 @@ async function promptOnly(node,api){
 export function controls(node,name,app,api){
   const btn=(text,fn)=>{const b=node.addWidget("button",text,null,async()=>{try{await fn()}catch(e){alert(e.message)}},{serialize:false});b.serialize=false};
   const onResult=run=>{const original=node.onExecuted;node.onExecuted=function(data){original?.call(this,data);run(data)}};
-  if(name==="AtelierBrush"){
+  if(name==="AtelierBrush"||name==="AtelierFoldCanvas"){
     const w=widget(node,"笔迹");
     if(w){w.type="hidden";w.hidden=true;w.computeSize=()=>[0,-4];if(w.inputEl)w.inputEl.style.display="none"}
     btn("智能选区 · 点选 / 框选 / 磁力套索",()=>paint(node,api,true));
-    btn("画选区 · 取色 · 草图",()=>paint(node,api));
+    btn(name==="AtelierFoldCanvas"?"画选区 · 草图 · 推移":"画选区 · 取色 · 草图",()=>paint(node,api));
     btn("恢复本图蒙版 / 草稿",()=>restoreMask(node,api,source,value,set,true));
   }
   if(name==="AtelierPalette"){
@@ -628,11 +666,14 @@ export function controls(node,name,app,api){
     onResult(d=>node.caOutput=d.images?.[0]);
     btn("前后对比 · 用成品继续改",()=>visual(node,api));
   }
+  if(name==="AtelierExchange"||name==="AtelierSave")
+    exchangeControls({node,app,api,btn,onResult,element,button,panel,fileURL,widget,set,source});
+  if(name==="AtelierSeedList")seedControls(node,btn,onResult,value,set);
 }
 
 export function bindImageMasks(graph,api){
   for(const n of graph?._nodes||[]){
-    if(n.type!=="AtelierBrush")continue;
+    if(!["AtelierBrush","AtelierFoldCanvas"].includes(n.type))continue;
     const image=widget(source(n),"image");
     if(!image||image.atelierMaskHook)continue;
     const scheme=widget(n,"方案"),onScheme=scheme.callback;

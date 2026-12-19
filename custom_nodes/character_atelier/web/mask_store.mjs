@@ -2,14 +2,15 @@
 // an upload replaces an existing image. Identical files share one record.
 const pending=new Map();
 
-export async function maskStore(api,id){
+export async function maskStore(api,id,folds=false){
   if(!id)throw Error("请先选择立绘。");
   if(!globalThis.crypto?.subtle)throw Error("请用本机地址或 HTTPS 打开 ComfyUI 以保存蒙版。");
   const r=await api.fetchApi("/view?"+new URLSearchParams({filename:id,type:"input"}),{cache:"no-store"});
   if(!r.ok)throw Error("无法读取本图，未更改已保存的蒙版。");
   const hash=await crypto.subtle.digest("SHA-256",await r.arrayBuffer());
   const key=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
-  const path=draft=>"/userdata/"+encodeURIComponent("character_atelier/masks/"+key+(draft?".draft":"")+".json");
+  const dir=folds?"fold_masks":"masks";
+  const path=draft=>"/userdata/"+encodeURIComponent("character_atelier/"+dir+"/"+key+(draft?".draft":"")+".json");
   async function read(draft=false){
     await pending.get(key);
     const res=await api.fetchApi(path(draft),{cache:"no-store"});
@@ -46,7 +47,7 @@ export async function restoreMask(node,api,source,value,set,manual=false,switche
   if(!manual&&scheme==="使用右键蒙版")return;
   if(!manual&&!switched&&scheme!=="自己画选区"&&!node.properties.restoreImageMask)return;
   const embedded=original&&JSON.parse(original);
-  const store=await maskStore(api,id);
+  const store=await maskStore(api,id,node.type==="AtelierFoldCanvas");
   const matches=embedded&&(embedded.key?embedded.key===store.key:embedded.id===id);
   // Preserve intentionally saved workflow snapshots. Switching images or using
   // the restore button explicitly loads the latest per-image version.

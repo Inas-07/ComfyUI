@@ -10,11 +10,11 @@ app.registerExtension({
   setup() {
     // A link to an additional native workflow tab, only on explicit navigation.
     const choice = new URLSearchParams(location.search).get("atelier");
-    if (!["01", "xixi"].includes(choice)) return;
+    if (!["01", "xixi", "folds"].includes(choice)) return;
     setTimeout(async () => {
       try {
-        const name = choice === "xixi" ? "嘻嘻" : "01_SDXL_Detail";
-        const path = choice === "xixi" ? name : "Character_Atelier/" + name;
+        const name = {xixi:"嘻嘻",folds:"褶皱控制","01":"01_SDXL_Detail"}[choice];
+        const path = choice === "01" ? "Character_Atelier/" + name : name;
         const res = await api.getUserData("workflows/" + path + ".json");
         if (!res.ok) throw Error("请从工作流侧栏打开 " + path);
         await app.loadGraphData(await res.json(), true, true, name);
