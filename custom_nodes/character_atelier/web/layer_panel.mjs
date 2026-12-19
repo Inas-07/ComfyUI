@@ -4,6 +4,7 @@ import {smartPicker} from "./selection.mjs";
 import {maskStore} from "./mask_store.mjs";
 import {layerPeek} from "./layer_peek.mjs";
 import {SeamMask} from "./seam.mjs";
+import {createViewport} from "./viewport.mjs";
 
 const make=(w,h)=>Object.assign(document.createElement("canvas"),{width:w,height:h});
 const ctx=c=>c.getContext("2d",{willReadFrequently:true});
@@ -46,7 +47,7 @@ const css=`
 `;
 
 export async function editLayers(node,api,helpers,startSmart=false){
-  const {panel,viewport,element,button,bounds,pack,source,value,widget,set,find,image,fileURL,presets,syncPalette}=helpers;
+  const {panel,element,button,bounds,pack,source,value,widget,set,find,image,fileURL,presets,syncPalette}=helpers;
   const id=value(source(node),"image");
   if(!id)throw Error("请先连接 01 并选择原图。");
   const img=await image(fileURL(api,id)),w=img.width,h=img.height;
@@ -203,14 +204,14 @@ export async function editLayers(node,api,helpers,startSmart=false){
     if(active?.picker.marked){
       status("请先采纳或擦除当前选区，也可点「重选」取消预览。",true);return;
     }
-    const view=active?.ui.view.capture();
+    const view=active?.viewport.capture();
     for(const v of layers){
       v.ui.d.hidden=v!==l;v.card.setAttribute("aria-selected",String(v===l));
     }
     active=l;tip=stroke=null;overlay=true;
     mode=l.mode;l.ui.d.focus({preventScroll:true});
     status(single?"当前工作区独立保存":l===seam?"蓝色仅引导红区内的衔接细节 · 在 C04b 填写提示词":"仅编辑当前图层 · 运行优先级为绿色保护、橙色新皮肤、红色重绘");
-    if(view)l.ui.view.restore(view);
+    if(view)l.viewport.restore(view);
     else l.refresh();
   }
   function buildOptions(l,opts){
@@ -294,7 +295,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
       }
       return l.box;
     }
-    const refresh=l.refresh=viewport(u,w,h,(g,k)=>{
+    l.viewport=createViewport(button,u,w,h,(g,k)=>{
       g.drawImage(img,0,0);
       if(active!==l||!overlay)return;
       const replace=l.picker?.replace;
@@ -312,6 +313,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
       if(!erase){g.moveTo(x,y-4/k);g.lineTo(x,y+4/k)}
       g.strokeStyle="black";g.lineWidth=3/k;g.stroke();g.strokeStyle="white";g.lineWidth=1.5/k;g.stroke();g.restore();
     },focus);
+    const refresh=l.refresh=l.viewport.refresh;
     const tools={};
     const tool=name=>{
       if(name==="橡皮"&&l.picker.marked){

@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { controls, bindImageMasks } from "./controls.mjs";
+import { controls, bindImageMasks } from "./controls.mjs?view=2";
 import { installVersionGuard } from "./versions.mjs";
 import { syncInputImages } from "./handoff_inputs.mjs";
 import { installVersionSidebar } from "./version_sidebar.mjs";
