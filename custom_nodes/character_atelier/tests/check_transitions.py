@@ -39,10 +39,12 @@ class Boundaries(unittest.TestCase):
     def test_disabled_guide_is_a_true_passthrough(self):
         image=torch.ones(1,48,64,3)
         prior=["existing prompt"]
-        result,cond,preview=RegionGuide().run(
-            image,self.allow,prior,None,"不会执行翻译",1,HEM,5,.7,self.subject,启用衔接=False)
+        negative=["existing negative"]
+        result,cond,preview,neg=RegionGuide().run(
+            image,self.allow,prior,None,"不会执行翻译",1,HEM,5,.7,self.subject,启用衔接=False,负向=negative)
         self.assertIs(result,image)
         self.assertIs(cond,prior)
+        self.assertIs(neg,negative)
         self.assertFalse(preview.any())
 
     def test_sides_and_clipping(self):
@@ -74,7 +76,7 @@ class Boundaries(unittest.TestCase):
         image=torch.full((1,48,64,4),.7)
         band=BoundaryBand().run(self.subject,self.allow,OUTER,9,2,self.protect)[0]
         for style in [HEM,SHADOW,PIPING]:
-            out,cond,mask=RegionGuide().run(image,band,[],None,"",0,style,4,.8,self.subject)
+            out,cond,mask,_=RegionGuide().run(image,band,[],None,"",0,style,4,.8,self.subject)
             self.assertTrue(torch.equal(out[mask==0],image[mask==0]))
             self.assertTrue(torch.equal(out[...,3],image[...,3]))
             self.assertFalse(torch.equal(image,out))
@@ -88,14 +90,22 @@ class Boundaries(unittest.TestCase):
         nodes=SimpleNamespace(CLIPTextEncode=lambda:SimpleNamespace(encode=lambda clip,text:([text],)),
                               ConditioningSetMask=lambda:SimpleNamespace(
                                   append=lambda cond,m,area,w:([(cond[0],m,w)],)))
-        with patch.dict(sys.modules,{"nodes":nodes}):
-            out,conditions,m=RegionGuide().run(image,self.subject,global_cond,None,"blue linen",1.25,
-                                                PLAIN,4,.8,None,(4,4,24,16))
+        prior_negative=["global exclusions"]
+        with patch.dict(sys.modules,{"nodes":nodes}),patch.object(
+                RegionGuide,"prompts",return_value=("blue linen","stripes")):
+            out,conditions,m,negative=RegionGuide().run(
+                image,self.subject,global_cond,None,"蓝色亚麻",1.25,PLAIN,4,.8,None,(4,4,24,16),
+                负向=prior_negative,额外排除="条纹")
         self.assertIs(out,image)
         self.assertEqual(global_cond,["prior"])
         self.assertEqual(conditions[0],"prior")
         self.assertEqual(conditions[1][0],"blue linen")
         self.assertIs(conditions[1][1],m)
+        self.assertEqual(prior_negative,["global exclusions"])
+        self.assertEqual(negative[0],"global exclusions")
+        self.assertEqual(negative[1][0],"stripes")
+        self.assertIs(negative[1][1],m)
+        self.assertEqual(negative[1][2],1.25)
         self.assertEqual(tuple(m.shape),(1,32,48))
         self.assertEqual(m[0,0,0],0)
         self.assertEqual(m[0,-1,-1],1)

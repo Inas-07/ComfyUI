@@ -1,12 +1,21 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { controls, bindImageMasks } from "./controls.mjs?view=2";
+import { controls, bindImageMasks } from "./controls.mjs?prompts=3";
+import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs";
+import { upgradePromptWiring } from "./prompt_upgrade.mjs";
 import { installVersionGuard } from "./versions.mjs";
 import { syncInputImages } from "./handoff_inputs.mjs";
 import { installVersionSidebar } from "./version_sidebar.mjs";
 
 app.registerExtension({
   name: "CharacterAtelier.Native",
+  beforeConfigureGraph(graph){upgradePromptWiring(graph)},
+  loadedGraphNode(node){
+    normalizeSettings(node);
+  },
+  refreshComboInNodes(){
+    for(const n of (app.rootGraph||app.graph)?._nodes||[])normalizeSettings(n);
+  },
   async afterConfigureGraph(){
     const graph=app.rootGraph||app.graph;
     bindImageMasks(graph,api);
@@ -39,6 +48,7 @@ app.registerExtension({
     type.prototype.onNodeCreated = function (...args) {
       const result = old?.apply(this, args);
       controls(this, data.name, app, api);
+      if(data.name==="AtelierSettings")settingsReadout(this,data,api,app);
       return result;
     };
   }

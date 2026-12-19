@@ -1,6 +1,7 @@
 import {validTones,memoryKey} from "./skin_match.mjs";
 import {smartPicker,preview,png} from "./selection.mjs";
-import {captionControls,encodeOptions} from "./caption.mjs";
+import {captionControls,encodeOptions} from "./caption.mjs?prompts=3";
+import {AUTO_SETTINGS} from "./sampling_settings.mjs";
 import {maskStore,restoreMask} from "./mask_store.mjs";
 import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
 import {exchangeControls,seedControls} from "./exchange.mjs";
@@ -371,14 +372,16 @@ async function visual(node,api){
     set(src,"image",name);set(brush,"笔迹","");set(brush,"方案","自己画选区");
     const p=find(node,"Prompt"),t=find(node,"Palette"),s=find(node,"Settings");
     set(p,"目标描述","");set(p,"额外排除","");set(p,"内容","跟随示例");set(p,"使用方式","自动识别中英文");
-    set(s,"肤色模式","跟随示例");set(s,"修改幅度",0);set(s,"先淡化旧部件","跟随示例");
+    set(s,"肤色模式",AUTO_SETTINGS);set(s,"修改幅度",0);set(s,"先淡化旧部件",AUTO_SETTINGS);
     if(t?.caTone){set(t,"保存值",t.caTone);set(t,"来源","使用保存值")}
     node.caRun=null;node.caOutput=null;d.close();await paint(brush,api)
   },"primary");
   await load()
 }
+const promptField=node=>node.type==="AtelierRegionGuide"?"局部描述":"目标描述";
 async function reversePrompt(node,api){
-  const ui=panel("图片反推 · 本机模型"),{d,bar,cv,foot,msg}=ui;
+  const target=promptField(node),local=target==="局部描述";
+  const ui=panel((local?"C04b 衔接区":"C04 主提示词")+" · 图片反推"),{d,bar,cv,foot,msg}=ui;
   d.style.width="min(94vw,1340px)";
   cv.style.height="clamp(230px, 100vh - 394px, 720px)";cv.style.cursor="crosshair";
   const viewBar=element(d,"nav");bar.after(viewBar);
@@ -397,7 +400,7 @@ async function reversePrompt(node,api){
   const config=captionControls({node,ui,element,button,menu,anima:selectedModel(node)==="Anima Base 1.0"});
   const run=button(bar,"开始反推",describe,"primary");
   const answer=element(d,"textarea");answer.style.marginTop="10px";
-  answer.placeholder="反推结果可编辑，确认后才会写入 04。";
+  answer.placeholder="反推结果可编辑，确认后写入"+(local?" C04b 局部描述。":" C04 目标描述。");
   answer.setAttribute("aria-label","反推结果");
   d.append(foot);
   let img,rect,drag,busy=false,seq=0;
@@ -511,32 +514,33 @@ async function reversePrompt(node,api){
         method:"POST",body,headers:{"Content-Type":"image/png","X-Atelier-Options":encodeOptions(settings)}});
       if(!r.ok)throw Error(r.status===404?"请重启 ComfyUI 后端加载反推功能。":(await r.text()).slice(0,160));
       answer.value=(await r.json()).text;
-      msg.textContent="请核对颜色和细节。可编辑英文后填入上框，排除项保持原样。";
+      msg.textContent="可先编辑结果，再填入"+target+"。排除项保持原样。";
     }catch(e){msg.textContent=e.message}
     finally{lock(false)}
   }
   function apply(append){
     const text=answer.value.trim();
     if(busy||!text)throw Error("请等待反推完成或填写提示词。");
-    const prev=append?value(node,"目标描述")?.trim():"";
-    set(node,"目标描述",prev?prev+", "+text:text);d.close();
+    const prev=append?value(node,target)?.trim():"";
+    set(node,target,prev?prev+", "+text:text);d.close();
   }
-  button(foot,"追加到目标",()=>apply(true));
-  button(foot,"替换目标描述",()=>apply(false),"primary");
+  button(foot,local?"追加到局部描述":"追加到目标",()=>apply(true));
+  button(foot,"替换"+target,()=>apply(false),"primary");
   lock(false);msg.textContent="请选择一张本地参考图。";
   if(id)await load(fileURL(api,id),"当前立绘");
 }
 
 async function promptOnly(node,api){
-  const ui=panel("试写提示词 · 只运行本机文字模型"),{d,cv,msg,foot}=ui;cv.hidden=true;cv.style.display="none";
+  const target=promptField(node),local=target==="局部描述";
+  const ui=panel((local?"C04b 衔接区":"C04 主提示词")+" · 试写提示词"),{d,cv,msg,foot}=ui;cv.hidden=true;cv.style.display="none";
   const boxes=["正向","负向"].map(text=>{const l=element(d,"label",text),t=element(d,"textarea");t.setAttribute("aria-label",text);return t});
   d.append(foot);msg.textContent="正在转换。首次加载约需半分钟。";
   const k=find(node,"Brush")||find(node,"FoldCanvas");
   const base=value(k,"方案")==="自己画选区"&&value(k,"笔迹")&&JSON.parse(value(k,"笔迹")).base;
   const task=base?"draw_"+base:keyOf(k);
-  const inputs={任务:task,模型名:selectedModel(node)};
-  for(const key of ["内容","分级","目标描述","额外排除","使用方式"])inputs[key]=value(node,key);
-  const prompt={1:{class_type:"AtelierPrompt",inputs},2:{class_type:"PreviewAny",inputs:{source:["1",0]}},3:{class_type:"PreviewAny",inputs:{source:["1",1]}}};
+  const inputs={任务:task,模型名:selectedModel(node),目标描述:value(node,target)};
+  for(const key of ["内容","分级","额外排除","使用方式"])inputs[key]=value(node,key);
+  const prompt={1:{class_type:local?"AtelierLocalPrompt":"AtelierPrompt",inputs},2:{class_type:"PreviewAny",inputs:{source:["1",0]}},3:{class_type:"PreviewAny",inputs:{source:["1",1]}}};
   try{
     // ComfyUI includes cached preview text in history only for identified clients.
     const req=await api.fetchApi("/prompt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt,client_id:crypto.randomUUID()})});
@@ -546,8 +550,8 @@ async function promptOnly(node,api){
       const result=(await(await api.fetchApi("/history/"+id)).json())[id];if(!result)continue;
       if(!result.outputs["2"]||!result.outputs["3"])throw Error(result.status.messages.find(m=>m[0]==="execution_error")?.[1].exception_message||"请填写描述。");
       boxes.forEach((b,i)=>b.value=result.outputs[i+2].text[0]);
-      msg.textContent="可编辑两栏。应用会替换原文字并切到英文直通，保留当前模型前缀。";
-      button(foot,"应用两栏",()=>{set(node,"目标描述",boxes[0].value);set(node,"额外排除",boxes[1].value);set(node,"使用方式","完整英文直通");d.close()},"primary");
+      msg.textContent=local?"应用后只更新 C04b 并切到英文直通。需开启衔接且蓝区非空才参与生成。":"可编辑两栏。应用会替换原文字并切到英文直通，保留当前模型前缀。";
+      button(foot,"应用两栏",()=>{set(node,target,boxes[0].value);set(node,"额外排除",boxes[1].value);set(node,"使用方式","完整英文直通");d.close()},"primary");
       return
     }
     msg.textContent="等待超时，请检查队列。"
@@ -583,9 +587,9 @@ export function controls(node,name,app,api){
       set(node,"保存值",t);set(node,"来源","使用保存值")
     });
   }
-  if(name==="AtelierPrompt"){
-    const goal=widget(node,"目标描述")?.inputEl, negative=widget(node,"额外排除")?.inputEl;
-    if(goal)goal.placeholder="目标描述 · 写中文、英文或从参考图反推。示例可留空。";
+  if(name==="AtelierPrompt"||name==="AtelierRegionGuide"){
+    const goal=widget(node,promptField(node))?.inputEl, negative=widget(node,"额外排除")?.inputEl;
+    if(goal)goal.placeholder=name==="AtelierRegionGuide"?"局部描述 · 输入中文、英文或从参考图反推。仅用于蓝色衔接区。":"目标描述 · 写中文、英文或从参考图反推。示例可留空。";
     if(negative)negative.placeholder="额外排除 · 可选，填写不希望出现的内容";
     btn("图片反推 · 原图 / 参考图",()=>reversePrompt(node,api));
     btn("只试提示词 · 可修改英文",()=>promptOnly(node,api));

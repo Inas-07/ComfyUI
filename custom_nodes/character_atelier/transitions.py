@@ -1,5 +1,4 @@
 """Reusable region geometry and masked appearance guidance for ordinary ComfyUI graphs."""
-import re
 import cv2
 import numpy as np
 import torch
@@ -141,11 +140,13 @@ def profile(shape, style, size):
 class RegionGuide:
     CATEGORY = BoundaryBand.CATEGORY
     FUNCTION = "run"
-    RETURN_TYPES = ("IMAGE","CONDITIONING","MASK")
-    RETURN_NAMES = ("引导图","正向","对齐选区")
+    RETURN_TYPES = ("IMAGE","CONDITIONING","MASK","CONDITIONING")
+    RETURN_NAMES = ("引导图","正向","对齐选区","负向")
 
     @classmethod
     def INPUT_TYPES(cls):
+        from .retouch import LocalPrompt
+        prompt = LocalPrompt.INPUT_TYPES()["required"]
         return {"required":{
             "图像":("IMAGE",), "区域":("MASK",), "正向":("CONDITIONING",), "clip":("CLIP",),
             "局部描述":("STRING",{"default":"","multiline":True,"dynamicPrompts":False}),
@@ -154,20 +155,30 @@ class RegionGuide:
             "细节宽度":("FLOAT",{"default":5.,"min":1.,"max":48.,"step":.5}),
             "形态强度":("FLOAT",{"default":.65,"min":0.,"max":1.,"step":.05})},
             "optional":{"参考轮廓":("MASK",), "回贴位置":("ATELIER_RECT",),
-                        "启用衔接":("BOOLEAN",{"default":True})}}
+                        "启用衔接":("BOOLEAN",{"default":True}),
+                        "负向":("CONDITIONING",),
+                        "任务":("STRING",{"forceInput":True}),
+                        "模型名":("STRING",{"forceInput":True}),
+                        **{k:prompt[k] for k in ("内容","分级","额外排除","使用方式")}}}
+
+    @staticmethod
+    def prompts(*args):
+        from .retouch import LocalPrompt
+        return LocalPrompt().run(*args)
 
     def run(self, 图像, 区域, 正向, clip, 局部描述, 描述强度, 边缘形态, 细节宽度, 形态强度,
-            参考轮廓=None, 回贴位置=None, 启用衔接=True):
+            参考轮廓=None, 回贴位置=None, 启用衔接=True, 负向=None, 任务="custom", 模型名="",
+            内容="自定义", 分级="不指定", 额外排除="", 使用方式="自动识别中英文"):
         target = tuple(图像.shape[1:3])
         if not 启用衔接:
-            return 图像, 正向, torch.zeros(图像.shape[:3], dtype=torch.float32)
+            return 图像, 正向, torch.zeros(图像.shape[:3], dtype=torch.float32), 负向
         regions, outlines = masks(区域, 参考轮廓)
         if len(regions) not in (1,len(图像)):
             raise ValueError("区域蒙版数量与图像批次不匹配。")
         projected = np.stack([projection(m, 回贴位置, target) for m in regions])
         aligned = torch.from_numpy(projected)
         if not projected.any():
-            return 图像, 正向, aligned
+            return 图像, 正向, aligned, 负向
         output = 图像
         if 边缘形态 != PLAIN and 形态强度:
             if outlines is None:
@@ -176,18 +187,19 @@ class RegionGuide:
             gain = torch.from_numpy(delta*projected*形态强度).to(图像)[...,None]
             output = 图像.clone()
             output[...,:3] = (图像[...,:3]*(1+gain)).clamp(0,1)
-        text = 局部描述.strip()
-        if text and 描述强度:
+        if 描述强度 and (局部描述.strip() or 额外排除.strip() or 内容!="自定义"):
             import nodes
-            if re.search(r"[\u3400-\u9fff]", text):
-                from .retouch import translate
-                text = translate(text, True).strip()
-            if not text:
-                raise ValueError("局部描述翻译为空，请修改描述。")
-            cond = nodes.CLIPTextEncode().encode(clip, text)[0]
-            local = nodes.ConditioningSetMask().append(cond, aligned, "default", 描述强度)[0]
-            正向 = 正向 + local
-        return output, 正向, aligned
+            pos, neg = self.prompts(任务, 模型名, 内容, 分级, 局部描述, 额外排除, 使用方式)
+
+            def masked(condition, text):
+                if not text or condition is None:
+                    return condition
+                encoded = nodes.CLIPTextEncode().encode(clip, text)[0]
+                local = nodes.ConditioningSetMask().append(encoded, aligned, "default", 描述强度)[0]
+                return condition + local
+            正向 = masked(正向, pos)
+            负向 = masked(负向, neg)
+        return output, 正向, aligned, 负向
 
 
 NODES = [(BoundaryBand, "边界选区 · 内外侧与保护"), (RegionGuide, "局部引导 · 材质与边缘")]

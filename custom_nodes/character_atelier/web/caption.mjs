@@ -8,7 +8,7 @@ const profiles={
 
 export function captionControls({node,ui,element,button,menu,anima}){
   const {bar,d,msg,cv}=ui;
-  const initial={engine:"qwen",focus:"all",style:anima?"sentence":"tags",...defaults,instruction:""};
+  const initial={engine:"qwen",focus:node.type==="AtelierRegionGuide"?"detail":"all",style:anima?"sentence":"tags",...defaults,instruction:""};
   const engine=menu("反推模型",{qwen:"Qwen 3.5 · 9B",torii:"ToriiGate 0.5",pixai:"PixAI Tagger 1.0",hybrid:"PixAI + ToriiGate"});
   const focus=menu("反推内容",{all:"整体描述",outfit:"服饰与配件",style:"画风与光影",
     detail:"局部细节",pose:"姿势与互动",adult:"成人向细节",custom:"自定义要求"});

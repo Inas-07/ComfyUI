@@ -25,7 +25,8 @@ EXAMPLES = {"胸针 · 蓝宝石": "badge", "左袖 · 布料破损": "arm", "�
             "红绳 · 绕双臂": "wrap", "领带 · 缎面": "tie", "领带 · 柔光": "soft"}
 FREE, NATIVE = "自己画选区", "使用右键蒙版"
 AUTO = "跟随示例"
-KINDS = [AUTO, "补画皮肤", "去薄袜", "衣物破损"]
+PRESET = "自动（任务预设）"
+KINDS = [PRESET, "补画皮肤", "去薄袜", "衣物破损"]
 TASKS = json.loads((ROOT/"tasks.json").read_text(encoding="utf8"))
 TASKS["soft"] = [*TASKS["tie"][:2], 100, .48]
 DEFAULT_NEG = "low quality, blurry, watermark, text, photorealistic"
@@ -222,31 +223,46 @@ def recipe(task):
     return task.removeprefix("draw_")
 
 
+def effective_settings(task, skin=PRESET, fade=PRESET, amount=0., seed=0):
+    key = recipe(task)
+    default_seed, default_amount = TASKS.get(key, ["", "", 381219, .53])[2:]
+    kind = {"leg": "去薄袜", "arm": "衣物破损"}.get(key, "补画皮肤") if skin in (PRESET, AUTO) else skin
+    if task == "custom":
+        default_amount = {"去薄袜": .24, "衣物破损": .42}.get(kind, .53)
+    erase = key in ("badge", "tie", "soft") if fade in (PRESET, AUTO) else fade == "是"
+    return dict(kind=kind, erase=erase, amount=amount or default_amount, seed=seed or default_seed)
+
+
+def sampling_presets():
+    # Let the browser preview exactly the same defaults as the running server.
+    return {"examples": EXAMPLES,
+            "tasks": {key: effective_settings(key) for key in [*TASKS, "custom"]},
+            "customAmounts": {k: effective_settings("custom", skin=k)["amount"] for k in KINDS[1:]}}
+
+
 class Settings(Base):
     @classmethod
     def INPUT_TYPES(cls):
+        # Accept the old strings in API prompts and archived workflows.
         return inp(任务="STRING", 模型=list(MODELS), 方式=["加强重绘", "贴合草图"],
-                   肤色模式=KINDS, 先淡化旧部件=[AUTO, "是", "否"],
-                   修改幅度=("FLOAT", {"default": 0., "min": 0., "max": 1., "step": .01}),
-                   固定种子=("INT", {"default": 0, "min": 0, "max": 2**32-1}))
+                   肤色模式=[*KINDS, AUTO], 先淡化旧部件=[PRESET, "是", "否", AUTO],
+                   修改幅度=("FLOAT", {"default": 0., "min": 0., "max": 1., "step": .01,
+                                   "tooltip":"0 使用任务预设，非零直接指定重绘幅度。","atelierPresets":sampling_presets()}),
+                   固定种子=("INT", {"default": 0, "min": 0, "max": 2**32-1,
+                                    "tooltip":"0 使用任务的固定预设种子。"}))
 
     RETURN_TYPES = ("STRING", KINDS[1:], "BOOLEAN", "INT", "INT", "FLOAT", KSampler.SAMPLERS, KSampler.SCHEDULERS, "FLOAT")
     RETURN_NAMES = ("模型名", "皮肤类型", "淡化", "种子", "步数", "CFG", "采样器", "调度", "幅度")
 
     def run(self, 任务, 模型, 方式, 肤色模式, 先淡化旧部件, 修改幅度, 固定种子):
-        key = recipe(任务)
-        seed, amount = TASKS.get(key, ["", "", 381219, .53])[2:]
-        kind = {"leg": "去薄袜", "arm": "衣物破损"}.get(key, "补画皮肤") if 肤色模式 == AUTO else 肤色模式
-        if 任务 == "custom":
-            amount = {"去薄袜": .24, "衣物破损": .42}.get(kind, .53)
+        resolved = effective_settings(任务, 肤色模式, 先淡化旧部件, 修改幅度, 固定种子)
         if 模型 == ANIMA:
             params = (24, 4., "euler", "simple")
         elif 方式 == "加强重绘":
             params = (25, 5.5, "euler_ancestral", "normal")
         else:
             params = (24, 5., "dpmpp_2m", "karras")
-        erase = key in ("badge", "tie", "soft") if 先淡化旧部件 == AUTO else 先淡化旧部件 == "是"
-        return (模型, kind, erase, 固定种子 or seed, *params, 修改幅度 or amount)
+        return (模型, resolved["kind"], resolved["erase"], resolved["seed"], *params, resolved["amount"])
 
 
 def translate(text, tags):
@@ -312,6 +328,8 @@ def separate_exclusions(pos, neg):
 
 
 class Prompt(Base):
+    local = False
+
     @classmethod
     def INPUT_TYPES(cls):
         return inp(任务="STRING", 模型名="STRING", 内容=[AUTO, *EXTRA],
@@ -325,7 +343,7 @@ class Prompt(Base):
         模型名 = 模型名 or next(iter(MODELS))
         txt, neg = 目标描述.strip(), 额外排除.strip()
         if 使用方式 == "完整英文直通":
-            if not txt:
+            if not txt and not self.local:
                 raise ValueError("英文直通模式请填写完整提示词。")
             return txt, neg
         key = recipe(任务)
@@ -334,7 +352,10 @@ class Prompt(Base):
             fallback = ["one straight black satin necktie hanging vertically from the collar, pointed tip, soft glints", TASKS["tie"][1]]
         elif 任务 == "draw_wrap":
             fallback = [EXTRA["红绳"], TASKS["wrap"][1]]
-        if not txt:
+        if self.local and not txt and 内容 == "自定义":
+            # C04b also supports edge shading alone or a negative-only region.
+            pos, bad = "", ""
+        elif not txt:
             pos = fallback[0] if 内容 == AUTO else EXTRA[内容]
             if not pos:
                 raise ValueError("请在提示词节点填写中文目标，或选择内容预设。")
@@ -354,19 +375,32 @@ class Prompt(Base):
             if re.search(r"[\u3400-\u9fff]", neg):
                 neg = ""
         else:
-            pos, bad = txt, DEFAULT_NEG
+            pos, bad = txt, "" if self.local else DEFAULT_NEG
         if not txt and re.search(r"[\u3400-\u9fff]", neg):
             _, exclusions = translate(pos + "\n只在 NEG 排除 "+neg, 模型名 != ANIMA)
             neg = exclusions
-        if 分级 != "不指定":
+        if pos and 分级 != "不指定":
             rating = 分级
             if 模型名 == "Pony V6 XL":
                 rating = "rating_questionable" if 分级 == "sensitive" else "rating_explicit"
             pos = re.sub(r"^(?:(?:rating_)?(?:nsfw|explicit|questionable|safe|sensitive|general)\s*,\s*)+", "", pos, flags=re.I)
             pos = rating+", "+pos
+        if self.local:
+            return pos, ", ".join(v for v in [bad, neg] if v)
         prefix = MODELS[模型名][1]
         return (prefix+"anime illustration, adult woman, "+pos+", detailed clean lineart, subtle cel shading, soft studio light",
                 ", ".join(v for v in [bad, neg] if v))
+
+
+class LocalPrompt(Prompt):
+    """C04b text preview and generation share this exact resolver."""
+    local = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        spec = super().INPUT_TYPES()
+        spec["required"]["内容"] = ([*EXTRA, AUTO],)
+        return spec
 
 
 class Loader(Base):
@@ -533,6 +567,7 @@ class Save(nodes.SaveImage):
 
 NODES = [(Brush, "多层选区与草图"), (Palette, "远处取色与色卡"), (SkinBase, "新皮肤打底"),
          (SkinMatch, "新皮肤校色"), (Settings, "模型与修改幅度"), (Prompt, "中文转提示词"),
+         (LocalPrompt, "局部提示词预览"),
          (Loader, "载入立绘模型"), (ModelLoader, "选择并载入 SDXL / Anima"),
          (Prepare, "裁切与淡化旧部件"), (Restore, "还原局部尺寸"),
          (Composite, "锁定原图与透明度"), (Save, "成品对比与续修")]
