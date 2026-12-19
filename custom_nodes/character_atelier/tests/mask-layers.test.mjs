@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {edgeRegions} from "../web/edge_regions.mjs";
-import {scopeFor,splitPixel} from "../web/mask_layers.mjs";
+import {MaskLayer,scopeFor,splitPixel} from "../web/mask_layers.mjs";
 import {maskStore,restoreMask} from "../web/mask_store.mjs";
 
 function flood(bytes,seeds,box=null){
@@ -21,6 +21,30 @@ test("edge selection stops at outlines and transparent gaps without object label
 test("box limits the fill, negative marks remove nearby pixels",()=>{
   assert.deepEqual(flood([55,55,55,55,55],[],[1,0,3,0])[0],[0,1,1,1,0]);
   assert.deepEqual(flood([55,55,55,55,55],[[0,0,1],[4,0,0]])[0],[1,1,0,0,0]);
+});
+
+test("selection eraser clips padded coordinates and ignores misses without an undo step",()=>{
+  const raster=(width,height,point)=>({width,height,getContext:()=>({
+    getImageData(x,y,w,h){
+      assert(x>=0&&y>=0&&x+w<=width&&y+h<=height);
+      const data=new Uint8ClampedArray(w*h*4);
+      const [u,v]=point;
+      if(u>=x&&u<x+w&&v>=y&&v<y+h)data[((v-y)*w+u-x)*4+3]=255;
+      return {data};
+    }
+  })});
+  const history=[];
+  const layer={mask:raster(30,200,[5,150]),add:s=>history.push(s)};
+  const selection={kind:"智能",mask:raster(30,210,[8,154]),x:-3,y:-4,op:"remove"};
+  const apply=s=>MaskLayer.prototype.applySelection.call(layer,s);
+  assert.equal(apply({...selection,x:-30}),false);
+  assert.equal(apply({...selection,x:-1}),false);
+  assert.equal(history.length,0);
+  assert.equal(apply(selection),true);
+  assert.deepEqual(history,[selection]);
+  layer.ink=raster(30,200,[7,150]);
+  assert.equal(apply({...selection,x:-1}),true);
+  assert.equal(history.length,2);
 });
 
 test("v1 orange stays editable without duplicating its red permission, v2 keeps explicit overlap",()=>{

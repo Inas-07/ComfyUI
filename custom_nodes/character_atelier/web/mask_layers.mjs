@@ -30,6 +30,22 @@ export function stamp(layer,mask,x,y,op,color){
   g.restore();
 }
 
+// A miss must not consume an undo step or switch a remembered palette to manual.
+// Read only the common rectangle, in strips to bound memory on large originals.
+export function overlaps(layer,{mask,x,y}){
+  const left=Math.max(0,x),top=Math.max(0,y),bottom=Math.min(layer.height,y+mask.height);
+  const width=Math.min(layer.width,x+mask.width)-left;
+  if(width<=0||top>=bottom)return false;
+  const src=ctx(mask),dst=ctx(layer);
+  for(let row=top;row<bottom;row+=128){
+    const height=Math.min(128,bottom-row);
+    const a=src.getImageData(left-x,row-y,width,height).data;
+    const b=dst.getImageData(left,row,width,height).data;
+    for(let i=3;i<a.length;i+=4)if(a[i]&&b[i])return true;
+  }
+  return false;
+}
+
 // A layer owns its raster, its initial snapshot and its own undo/redo journal.
 // No selection operation gets a reference to either sibling's drawing context.
 export class MaskLayer{
@@ -66,6 +82,11 @@ export class MaskLayer{
     else this.brush(this.mask,s,this.color);
   }
   replay(){this.reset();for(const s of this.history)this.render(s)}
+  applySelection(s){
+    if(s.op==="remove"&&!overlaps(this.mask,s)&&!(this.ink&&overlaps(this.ink,s)))return false;
+    this.add(s);
+    return true;
+  }
   add(s){this.history.push(s);this.future=[];this.render(s)}
   undo(){if(this.history.length){this.future.push(this.history.pop());this.replay()}}
   redo(){if(this.future.length){const s=this.future.pop();this.history.push(s);this.render(s)}}

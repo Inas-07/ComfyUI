@@ -18,6 +18,8 @@ const css=`
 .ca-native .am-pane canvas{height:clamp(245px,100vh - 336px,740px);cursor:crosshair}
 .ca-native .am-pane nav{margin:0 0 9px;gap:6px}
 .ca-native .am-pane nav button,.ca-native .am-pane nav select{padding:5px 9px}
+.ca-native .am-pane .am-erase-selection:enabled{background:#233d50;border-color:#5aa9c5;color:#c4f4ff}
+.ca-native .am-pane .am-erase-selection:enabled:hover{background:#2b566c}
 .ca-native .am-pane .am-opts{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:9px;padding:8px 10px;background:#202a36;border-radius:8px;border-left:3px solid var(--role)}
 .ca-native .am-opts label{display:flex;gap:5px;align-items:center}
 .ca-native .am-opts b{font-size:13px} .ca-native .am-opts input[type=range]{width:82px;accent-color:var(--role)}
@@ -163,7 +165,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
   function select(l){
     if(active===l)return;
     if(active?.picker.marked){
-      status("当前有待确认的选区。请先采纳，或点「重选」取消预览。",true);return;
+      status("请先采纳或擦除当前选区，也可点「重选」取消预览。",true);return;
     }
     for(const v of layers){
       v.ui.d.hidden=v!==l;v.card.setAttribute("aria-selected",String(v===l));
@@ -250,7 +252,11 @@ export async function editLayers(node,api,helpers,startSmart=false){
     },focus);
     const tools={};
     const tool=name=>{
-      if(l.picker.marked&&name!==l.mode){status("先采纳当前选区或重选。",true);return}
+      if(name==="橡皮"&&l.picker.marked){
+        if(!l.picker.erase())status(l.mode==="磁力套索"?"请先闭合有效的套索，再擦除。":"请等待或重新选取有效的青色区域。",true);
+        return;
+      }
+      if(l.picker.marked&&name!==l.mode){status("先采纳、擦除当前选区或重选。",true);return}
       if(l.mode===name&&l.picker.active)return;
       mode=l.mode=name;tip=null;overlay=true;u.pan=name==="移动";
       l.picker.activate(name);
@@ -266,13 +272,20 @@ export async function editLayers(node,api,helpers,startSmart=false){
       refresh();
     };
     for(const name of l.tools)tools[name]=button(bar,name,()=>tool(name));
+    tools["橡皮"].title="有青色预览时，一次擦除选区内的本层内容。未选区时可手动涂擦。";
     const color=element(bar,"input");color.type="color";color.value="#252333";color.title="草图和绳索颜色";
     const size=element(bar,"input"),diameter=element(bar,"label");
     Object.assign(size,{type:"range",min:1,max:200,value:l.size});
     size.setAttribute("aria-label","笔刷直径");
     size.oninput=()=>{l.size=+size.value;diameter.textContent=l.size+" px"};
     l.picker=smartPicker({ui:u,img,api,refresh,button,element,hasDrawing:true,layer:l.role,
-      commit:s=>{l.add(s);changed(l)}});
+      commit:s=>{
+        overlay=true;
+        if(!l.applySelection(s)){status("选区与当前层的笔迹没有重叠。");return false}
+        changed(l);
+        if(s.op==="remove")status(l.title+"  ·  已擦除选区内的内容，其他图层保持不变");
+        return true;
+      }});
     u.start=(p,e)=>{
       cv.focus({preventScroll:true});overlay=true;
       if(l.picker.active){l.picker.start(p,e);return}

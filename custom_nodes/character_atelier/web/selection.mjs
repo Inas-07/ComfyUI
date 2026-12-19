@@ -78,8 +78,16 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   slider.setAttribute("aria-label","选区外扩像素");
   const back=button(strip,"撤回点",undo);
   button(strip,"重选",clear);
-  const finish=button(strip,"闭合套索",()=>lasso.close());
+  const finish=button(strip,"闭合套索",()=>{
+    if(layer)cv.focus({preventScroll:true});
+    lasso.close();
+  });
   const accept=button(strip,"采纳选区",take,"primary");
+  const eraseButton=layer&&button(strip,"擦除选区内",erase,"am-erase-selection");
+  if(eraseButton){
+    eraseButton.title="只擦除青色预览覆盖的本层内容，保留选区外的笔迹（Delete）";
+    eraseButton.setAttribute("aria-keyshortcuts","Delete");
+  }
   const info=element(strip,"output");
   const help="单击目标或拖框 · 左键补选，右键排除 · 小配饰建议拖框 · 青色为预览";
   let on=false,magnetic=false,shape=null,start=null,end=null,box=null,points=[],crop=null,channels=null,mask=null,rev=0,req=null,pending=false;
@@ -94,6 +102,7 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
     radiusText.textContent=" 吸附 "+magnet.value+" px";
     finish.disabled=lasso.count<3||lasso.closed;
     accept.disabled=!mask;back.disabled=magnetic?!lasso.count:!points.length&&!box;
+    if(eraseButton)eraseButton.disabled=!mask;
     choice.disabled=!channels;
     if(magnetic&&!lasso.closed)info.textContent=(lasso.count?lasso.count+" 个锚点 · ":"")+
       "单击起点，沿边移动或按住拖动 · 单击加点，右键撤点 · Alt 暂停吸附 · 双击或 Enter 闭合";
@@ -125,7 +134,9 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
       let count=0;
       for(let i=3;i<a.length&&count<4;i+=4)if(a[i]>=128)count++;
       if(count<4)mask=null;
-      if(magnetic)info.textContent=mask?"已闭合。右键重新打开，可调外扩、采纳选区或直接应用到节点。":"未选中有效区域，请右键重新打开或重选。";
+      if(mask&&layer)info.textContent=(magnetic?"套索已闭合，右键可重新打开。":"青色为候选，右键可排除。")+
+        "点「采纳选区」执行所选操作，或点「橡皮」/ 按 Delete 擦除青色范围内的本层内容。";
+      else if(magnetic)info.textContent=mask?"已闭合。右键重新打开，可调外扩、采纳选区或直接应用到节点。":"未选中有效区域，请右键重新打开或重选。";
       else info.textContent=mask?"青色为候选。点「局部」放大，补点或右键排除，再采纳。也可直接应用到节点。":"未选中有效区域，请切换候选或重新拖框。";
     }
     sync();refresh();
@@ -135,13 +146,26 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   level.oninput=sync;
   level.onchange=()=>{if(points.length||box)predict()};
   slider.oninput=choice.onchange=op.onchange=update;
-  function take(){
+  function take(){applySelection(op.value)}
+  function erase(){
+    if(pending||!mask)return false;
+    applySelection("remove");
+    return true;
+  }
+  function applySelection(operation){
     if(pending)throw Error("智能选区正在计算，请稍候。");
     if(magnetic&&!mask)throw Error("请先闭合套索，或点「重选」放弃这条路径。");
     if(!mask)throw Error("请先点选或框选目标，或点「重选」清除标记。");
-    commit({kind:"智能",...mask,op:op.value});
-    if(op.value==="replace")op.value="add";
-    clear();info.textContent="选区已采纳。可继续点选、手动修边，最后点「应用到节点」。";
+    // Erasing is a one-shot action. Never stamp the preview first or change
+    // the operation the user selected for the next region.
+    const changed=commit({kind:"智能",...mask,op:operation});
+    if(operation==="replace")op.value="add";
+    // Clearing disables the clicked action. Keep keyboard undo in this panel.
+    if(layer)cv.focus({preventScroll:true});
+    clear();
+    if(changed===false)info.textContent="选区内没有本层笔迹，蒙版未改动。";
+    else if(operation==="remove")info.textContent="已擦除选区内的内容。可继续选区，或按 Ctrl + Z 撤销。";
+    else info.textContent="选区已采纳。可继续点选、手动修边，最后点「应用到节点」。";
   }
   function undo(){
     if(magnetic){lasso.undo();refresh();return}
@@ -186,6 +210,12 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   cv.oncontextmenu=e=>{if(on)e.preventDefault()};
   cv.ondblclick=e=>{if(magnetic&&e.button===0)lasso.close(e.altKey)};
   d.addEventListener("keydown",e=>{
+    if(layer&&on&&mask&&e.key==="Delete"&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&
+        !e.target.closest("input,select,textarea,[contenteditable]")){
+      e.preventDefault();
+      if(!e.repeat)erase();
+      return;
+    }
     if(!magnetic||!lasso.count||e.target.tagName==="SELECT")return;
     if(e.key==="Escape")clear();
     else if(e.key==="Backspace"||e.key==="Delete")undo();
@@ -195,7 +225,7 @@ export function smartPicker({ui,img,api,refresh,commit,button,element,hasDrawing
   });
   d.addEventListener("close",()=>{rev++;req?.abort()});
   return {
-    activate,clear,undo,take,
+    activate,clear,undo,take,erase,
     get active(){return on},
     get focus(){
       if(magnetic&&lasso.count)return lasso.focus;
