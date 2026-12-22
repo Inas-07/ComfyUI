@@ -16,7 +16,8 @@ import folder_paths
 import nodes
 import comfy.model_management as mm
 from comfy.samplers import KSampler
-from .skin import byte, tensor, mask8, measure, palette, guide, correct
+from .skin import byte, tensor, mask8, measure, palette, guide, smart_guide, correct
+from .red_skin import RedFinish
 from .transitions import brush_seam
 
 ROOT = Path(__file__).parent
@@ -85,6 +86,39 @@ class Base:
     FUNCTION = "run"
 
 
+def bridge_painted_edges(red, orange):
+    """Repair short opacity gaps only between two differently colored solid strokes."""
+    if not red.any() or not orange.any():
+        return
+    union = np.maximum(red, orange)
+    y, x = np.nonzero((union > 0) & (union < 192))
+    if not len(y):
+        return
+    # A zero pixel (including a locked green sample) is a hard stop. Search
+    # toward the nearest solid anchor on each side, never through a third stroke.
+    tags = np.where(union >= 192, np.where(orange > 0, 2, 1), 0).astype(np.uint8)
+    tags[union == 0] = 3
+    tags = np.pad(tags, 3, constant_values=3)
+    fill = np.zeros(len(y), bool)
+    for dy, dx in ((0,1), (1,0), (1,1), (1,-1)):
+        def anchor(direction):
+            label = np.zeros(len(y), np.uint8)
+            distance = np.zeros(len(y), np.uint8)
+            for step in (1, 2, 3):
+                sample = tags[y+3+dy*direction*step, x+3+dx*direction*step]
+                take = (label == 0) & (sample != 0)
+                label[take] = sample[take]
+                distance[take] = step
+            return label, distance
+        a, left = anchor(-1)
+        b, right = anchor(1)
+        fill |= (((a == 1) & (b == 2)) | ((a == 2) & (b == 1))) & (left+right <= 4)
+    y, x = y[fill], x[fill]
+    skin = orange[y, x] > 0
+    orange[y[skin], x[skin]] = 255
+    red[y[~skin], x[~skin]] = 255
+
+
 class Brush(Base):
     @classmethod
     def INPUT_TYPES(cls):
@@ -104,6 +138,7 @@ class Brush(Base):
         key = EXAMPLES.get(方案, "custom")
         ink = None
         seam_options = {}
+        allow_overlap = False
         if key != "custom":
             if hashlib.sha256(rgb.tobytes()).hexdigest() != "dea6c3ccb1754e909209d0dc0af0ad68bc265c012eb4cfd7adfad35fa337ff5f":
                 raise ValueError("示例选区仅匹配随附立绘。换图后点「分层编辑」保存，或选「使用右键蒙版」。")
@@ -125,6 +160,7 @@ class Brush(Base):
                 raise ValueError("底图已更换，请重新画选区。")
             m = decode(payload["m"], "RGB", size)
             seam_options = payload.get("seam", {})
+            allow_overlap = payload.get("allowGreenOverlap") is True
             if 方案 != SPLIT and payload["ink"]:
                 ink = decode(payload["ink"], "RGBA", size)
             if 方案 != SPLIT and payload.get("base") in TASKS:
@@ -134,10 +170,16 @@ class Brush(Base):
         if split:
             # A previous orange drawing must never grant permission in this mode.
             skin.fill(0)
+            allow_overlap = False
+        # D05 always samples the original through the entire valid green mask.
+        # Red/orange can lift the lock without changing that sample or its weight.
         ref[alpha < (1 if split else 250)] = 0
-        locked = (ref > 0) | (alpha == 0)
+        protected = np.where((red > 0) | (skin > 0), 0, ref) if allow_overlap else ref
+        locked = (protected > 0) | (alpha == 0)
         red[locked] = 0
         skin[locked] = 0
+        if 方案 == FREE:
+            bridge_painted_edges(red, skin)
         manual = None
         if seam_options.get("mask"):
             manual = decode(seam_options["mask"], "RGBA", size)[...,3]
@@ -151,15 +193,16 @@ class Brush(Base):
             seam = brush_seam(red, skin, seam_options, manual)
         edit = np.maximum(red, skin)
         if ink is not None:
-            # A drawing in red must not replace the orange base or green reference.
-            ink[(skin > 0) | (ref > 0), 3] = 0
+            ink[(skin > 0) | (protected > 0), 3] = 0
         if np.count_nonzero(edit >= 128) < 4:
             if split:
                 raise ValueError("请在可见区域画红色范围。绿色默认锁定，蓝色只能在红区内标出衣缘。")
-            raise ValueError("请画出有效范围。绿色区域和透明背景会被锁定。")
+            if not allow_overlap and np.any((ref > 0) & (np.maximum(m[..., 0], m[..., 1]) >= 128)):
+                raise ValueError("绿色取色区已锁定。要重绘重叠部分，请在绿色层勾选「允许红橙重绘绿区」并应用。")
+            raise ValueError("请在原图可见部分画出有效的红色或橙色选区。")
         viz = rgb.copy()
         detail = (seam*255,[96,141,255]) if split else (skin,[255,162,15])
-        for layer, color in [(edit, [255,55,79]), detail, (ref,[0,200,140])]:
+        for layer, color in [(edit, [255,55,79]), detail, (protected,[0,200,140])]:
             sel = layer > 60
             viz[sel] = .38*viz[sel]+.62*np.array(color)
         if ink is not None:
@@ -197,39 +240,171 @@ class Palette(Base):
         return {"ui": {"tones": [text]}, "result": (text, tensor(preview))}
 
 
+SMART_BASE, RAW_BASE, CLASSIC_BASE = "智能打底", "原图直通", "传统打底"
+
+
 class SkinBase(Base):
     @classmethod
     def INPUT_TYPES(cls):
-        return inp(原图="IMAGE", 新皮肤="MASK", 三色值="STRING", 类型=KINDS[1:])
+        t = inp(原图="IMAGE", 新皮肤="MASK", 三色值="STRING", 类型=KINDS[1:])
+        t["optional"] = {"绿色样本": ("MASK",), "透明遮罩": ("MASK",),
+                         "打底方式": ([SMART_BASE, RAW_BASE, CLASSIC_BASE],
+                                      {"default": SMART_BASE, "tooltip": "智能模式保留原有皮肤并延续邻近光影。原图直通跳过打底。传统模式按选区形状绘制渐变。"})}
+        return t
 
-    RETURN_TYPES = ("IMAGE",)
-    RETURN_NAMES = ("皮肤底色",)
+    RETURN_TYPES = ("IMAGE", "MASK")
+    RETURN_NAMES = ("皮肤底色", "已有皮肤")
 
-    def run(self, 原图, 新皮肤, 三色值, 类型):
-        if not torch.any(新皮肤):
-            return (原图,)
+    def run(self, 原图, 新皮肤, 三色值, 类型, 绿色样本=None, 透明遮罩=None, 打底方式=SMART_BASE):
+        if 打底方式 == RAW_BASE or not torch.any(新皮肤):
+            return 原图, torch.zeros_like(新皮肤)
         src = byte(原图)
-        return (tensor(guide(src, mask8(新皮肤, src.shape), 三色值, 类型 == "去薄袜",
-                             join=类型 == "补画皮肤")),)
+        orange = mask8(新皮肤, src.shape)
+        transparent = mask8(透明遮罩, src.shape) if 透明遮罩 is not None else None
+        if transparent is not None:
+            orange[transparent == 255] = 0
+        if 打底方式 == SMART_BASE and 类型 != "去薄袜":
+            base, existing = smart_guide(src, orange, 三色值, transparent)
+            return tensor(base), tensor(existing)
+        # Sheer fabric has a dedicated light reconstruction path.
+        overlap = np.minimum(orange, mask8(绿色样本, src.shape)) if 绿色样本 is not None else None
+        base = guide(src, orange, 三色值, 类型 == "去薄袜", join=类型 == "补画皮肤", overlap=overlap)
+        return tensor(base), tensor(overlap) if overlap is not None else torch.zeros_like(新皮肤)
+
+
+def overlap_brush(graph, inputs):
+    """Find the opted-in B02 supplying this particular orange layer."""
+    link = inputs.get("新皮肤")
+    if not isinstance(link, (list, tuple)) or len(link) != 2 or link[1] != 1:
+        return None
+    brush = graph.get(str(link[0]), {})
+    fields = brush.get("inputs", {})
+    raw = fields.get("笔迹")
+    if brush.get("class_type") != "AtelierBrush" or fields.get("方案") != FREE or not isinstance(raw, str):
+        return None
+    if '"allowGreenOverlap"' not in raw:
+        return None
+    payload = json.loads(raw)
+    if payload.get("allowGreenOverlap") is not True:
+        return None
+    return fields, payload
+
+
+def bind_skin_references(request):
+    """Give existing molotov graphs real image/mask dependencies at queue time."""
+    graph = request.get("prompt") or {}
+    for node in graph.values():
+        kind = node.get("class_type")
+        if kind not in ("AtelierSkinMatch", "AtelierSkinBase"):
+            continue
+        inputs = node["inputs"]
+        layer = inputs.get("新皮肤")
+        if not isinstance(layer, list) or len(layer) != 2 or layer[1] != 1:
+            continue
+        brush_node = graph.get(str(layer[0]), {})
+        if brush_node.get("class_type") != "AtelierBrush":
+            continue
+        fields = brush_node.get("inputs", {})
+        source = fields.get("原图")
+        if not isinstance(source, list):
+            continue
+        if kind == "AtelierSkinBase":
+            if inputs.get("原图") != source:
+                continue
+            if isinstance(fields.get("透明遮罩"), list):
+                inputs.setdefault("透明遮罩", fields["透明遮罩"])
+        if "取色原图" in inputs or "绿色样本" in inputs:
+            continue
+        link = inputs.get("三色值")
+        if not isinstance(link, list) or len(link) != 2 or link[1] != 0:
+            continue
+        palette_node = graph.get(str(link[0]), {})
+        palette_inputs = palette_node.get("inputs", {})
+        if palette_node.get("class_type") != "AtelierPalette" or palette_inputs.get("来源") != "本图绿色取色":
+            continue
+        samples = [layer[0], 2]
+        if palette_inputs.get("原图") != source or palette_inputs.get("取色保护") != samples:
+            continue
+        # The guide owns the spatial map. Green supplies palette samples only.
+        base = inputs.get("皮肤底色")
+        if kind == "AtelierSkinMatch" and isinstance(base, list) and len(base) == 2 and base[1] == 0:
+            upstream = graph.get(str(base[0]), {})
+            params = upstream.get("inputs", {})
+            if (upstream.get("class_type") == "AtelierSkinBase" and params.get("原图") == source
+                    and params.get("新皮肤") == layer and params.get("三色值") == link):
+                inputs.update(取色原图=source, 绿色样本=[base[0], 1])
+                continue
+        # Standalone/older pipelines and the traditional guide retain green overlap.
+        if overlap_brush(graph, inputs) is None:
+            continue
+        if kind == "AtelierSkinMatch":
+            inputs.update(取色原图=source, 绿色样本=samples)
+        else:
+            inputs["绿色样本"] = samples
+    return request
+
+
+def red_reference_overlap(graph, uid, size):
+    inputs = (graph or {}).get(str(uid), {}).get("inputs", {})
+    brush = overlap_brush(graph, inputs)
+    if brush is None:
+        return None
+    _, payload = brush
+    link = inputs["新皮肤"]
+    # Workflows with a dedicated red pass retain their own strength and off switch.
+    for node in graph.values():
+        if node.get("class_type") == "AtelierRedGuide" and node.get("inputs", {}).get("新皮肤") == link:
+            return None
+    mask = decode(payload["m"], "RGB", size)
+    overlap = np.minimum(mask[..., 0], mask[..., 2])
+    overlap[mask[..., 1] > 0] = 0
+    return tensor(overlap) if overlap.any() else None
 
 
 class SkinMatch(Base):
     @classmethod
     def INPUT_TYPES(cls):
-        return inp(回贴前="IMAGE", 皮肤底色="IMAGE", 新皮肤="MASK", 三色值="STRING", 类型=KINDS[1:],
-                   强度=("FLOAT", {"default": 1., "min": 0., "max": 1., "step": .05}))
+        t = inp(回贴前="IMAGE", 皮肤底色="IMAGE", 新皮肤="MASK", 三色值="STRING", 类型=KINDS[1:],
+                强度=("FLOAT", {"default": 1., "min": 0., "max": 1., "step": .05}))
+        t["optional"] = {
+            "取色原图": ("IMAGE",), "绿色样本": ("MASK",),
+            "重叠区肤色": ("FLOAT", {"default": 1., "min": 0., "max": 1., "step": .05,
+                                    "tooltip": "橙区内已有皮肤参考原图色彩的程度。0 保留生成色彩，1 使用原图局部色彩。"}),
+            "重叠区明暗": ("FLOAT", {"default": .5, "min": 0., "max": 1., "step": .05,
+                                    "tooltip": "橙区内已有皮肤参考原图明暗的程度。0 保留生成光影，1 跟随原图局部明暗。"}),
+        }
+        t["hidden"] = {"graph": "PROMPT", "uid": "UNIQUE_ID"}
+        return t
 
     RETURN_TYPES = ("IMAGE",)
     RETURN_NAMES = ("校色后",)
 
-    def run(self, 回贴前, 皮肤底色, 新皮肤, 三色值, 类型, 强度):
-        if not 强度 or not torch.any(新皮肤):
+    def run(self, 回贴前, 皮肤底色, 新皮肤, 三色值, 类型, 强度, graph=None, uid=None,
+            取色原图=None, 绿色样本=None, 重叠区肤色=1., 重叠区明暗=.5):
+        if not 强度:
             return (回贴前,)
-        if 回贴前.shape != 皮肤底色.shape:
-            raise ValueError("校色图和底色图大小需要一致。")
-        rgb = byte(回贴前)
-        return (tensor(correct(rgb, byte(皮肤底色), mask8(新皮肤, rgb.shape), 三色值, 类型 == "去薄袜", 强度,
-                               join=类型 == "补画皮肤")),)
+        out = 回贴前
+        if torch.any(新皮肤):
+            if 回贴前.shape != 皮肤底色.shape:
+                raise ValueError("校色图和底色图大小需要一致。")
+            rgb = byte(回贴前)
+            orange = mask8(新皮肤, rgb.shape)
+            original = overlap = None
+            if 取色原图 is not None and 绿色样本 is not None:
+                if 取色原图.shape != 回贴前.shape:
+                    raise ValueError("取色原图与回贴图尺寸不一致。")
+                overlap = np.minimum(orange, mask8(绿色样本, rgb.shape))
+                if overlap.any():
+                    original = byte(取色原图)
+            out = tensor(correct(rgb, byte(皮肤底色), orange, 三色值, 类型 == "去薄袜", 强度,
+                                 join=类型 == "补画皮肤", original=original, overlap=overlap,
+                                 overlap_color=重叠区肤色, overlap_light=重叠区明暗))
+        if 三色值:
+            overlap = red_reference_overlap(graph, uid, tuple(out.shape[1:3]))
+            if overlap is not None:
+                tones = torch.tensor(palette(三色值), dtype=torch.float32)/255
+                out, _ = RedFinish().run(out, (overlap, tones, .45 * 强度))
+        return (out,)
 
 
 def recipe(task):
@@ -448,7 +623,7 @@ class ModelLoader(Loader):
         return (*super().run(模型), 模型)
 
 
-def rect(edit, task):
+def rect(edit, task, margin=0):
     if task in ("tie", "soft"):
         return 1024, 288, 448, 448, 896, 896
     if task == "wrap":
@@ -460,7 +635,9 @@ def rect(edit, task):
     d = max(a, b)
     if not d:
         raise ValueError("请在原图上选择要修改的区域。")
-    if d > 2.2*min(a, b):
+    if margin:
+        rw, rh = min(w, d+2*margin), min(h, d+2*margin)
+    elif d > 2.2*min(a, b):
         rw, rh = [min(limit, round(max(n+184, .36*d))) for n, limit in ((a,w), (b,h))]
     else:
         s = d+max(128, min(448, round(d*.63)))
@@ -482,12 +659,12 @@ class Prepare(Base):
     RETURN_TYPES = ("IMAGE", "MASK", "ATELIER_RECT", "MASK")
     RETURN_NAMES = ("局部引导图", "采样遮罩", "回贴位置", "回贴范围")
 
-    def run(self, 原图, 透明遮罩, 修改范围, 新皮肤, 皮肤底色, 草图, 淡化, 类型, 扩边, 羽化):
+    def run(self, 原图, 透明遮罩, 修改范围, 新皮肤, 皮肤底色, 草图, 淡化, 类型, 扩边, 羽化, margin=0):
         ink, key = 草图
         rgb, edit = byte(原图), byte(修改范围)
         alpha = 255-mask8(透明遮罩, rgb.shape)
         edit = np.rint(edit.astype(float)*alpha/255).astype(np.uint8)
-        x, y, w, h, W, H = rect(edit, key)
+        x, y, w, h, W, H = rect(edit, key, margin)
         box = np.s_[y:y+h, x:x+w]
         hard = edit[box]
         skin = byte(新皮肤)[box]
@@ -520,6 +697,48 @@ class Prepare(Base):
         if 扩边:
             noise = cv2.dilate(noise, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*扩边+1,)*2))
         return tensor(patch), tensor(noise), (x,y,w,h,key,淡化), tensor(gate)
+
+
+def feather_skin_join(rgb, gate, skin, width):
+    """Taper the paste mask inward only on smooth, skin-to-source boundaries."""
+    # Stop at existing lines so that old garment edges cannot bleed back in.
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    lines = cv2.Canny(gray, 45, 100)
+    clear = cv2.distanceTransform((lines == 0).astype(np.uint8), cv2.DIST_L2, 5)
+    depth = cv2.distanceTransform((gate >= 128).astype(np.uint8), cv2.DIST_L2, 5)
+    span = np.minimum(width, np.maximum(0, clear - 1))
+    t = np.clip((depth - .5) / np.maximum(span, .01), 0, 1)
+    fade = (skin > 0) & (span > 0) & (depth <= width)
+    result = gate.copy()
+    result[fade] = np.rint(gate[fade] * (t*t*(3-2*t))[fade])
+    return result
+
+
+class PartitionCrop(Prepare):
+    """Use original pixels only, with a wider context for palette and lighting."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        spec = inp(原图="IMAGE", 透明遮罩="MASK", 修改范围="MASK",
+                   周边留白=("INT", {"default":136, "min":0, "max":512,
+                                  "tooltip":"裁切时保留的周边原图像素。0 使用原有的自动裁切。"}),
+                   羽化=("FLOAT", {"default":.5, "min":0., "max":12., "step":.5}))
+        spec["optional"] = {"新皮肤": ("MASK",),
+                            "皮肤内羽化": ("INT", {"default":0, "min":0, "max":24,
+                                     "tooltip":"仅在新皮肤与原图的平滑交界向内羽化回贴蒙版。0 关闭。"})}
+        return spec
+
+    def run(self, 原图, 透明遮罩, 修改范围, 周边留白, 羽化, 新皮肤=None, 皮肤内羽化=0):
+        patch, noise, rect, gate = super().run(
+            原图, 透明遮罩, 修改范围, torch.zeros_like(修改范围), 原图,
+            (None, "custom"), False, "补画皮肤", 0, 羽化, margin=周边留白)
+        if 新皮肤 is not None and 皮肤内羽化:
+            x,y,w,h = rect[:4]
+            box = np.s_[y:y+h, x:x+w]
+            mask = byte(gate)
+            mask[box] = feather_skin_join(byte(原图)[box], mask[box],
+                                          mask8(新皮肤, mask.shape)[box], 皮肤内羽化)
+            gate = tensor(mask)
+        return patch, noise, rect, gate
 
 
 class Restore(Base):
@@ -582,7 +801,7 @@ NODES = [(Brush, "多层选区与草图"), (Palette, "远处取色与色卡"), (
          (SkinMatch, "新皮肤校色"), (Settings, "模型与修改幅度"), (Prompt, "中文转提示词"),
          (LocalPrompt, "局部提示词预览"),
          (Loader, "载入立绘模型"), (ModelLoader, "选择并载入 SDXL / Anima"),
-         (Prepare, "裁切与淡化旧部件"), (Restore, "还原局部尺寸"),
+         (Prepare, "裁切与淡化旧部件"), (PartitionCrop, "红蓝分区 · 原图裁切"), (Restore, "还原局部尺寸"),
          (Composite, "锁定原图与透明度"), (Save, "成品对比与续修")]
 NODE_CLASS_MAPPINGS = {"Atelier"+c.__name__: c for c, _ in NODES}
 NODE_DISPLAY_NAME_MAPPINGS = {"Atelier"+c.__name__: "立绘 · "+n for c, n in NODES}

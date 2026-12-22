@@ -113,12 +113,15 @@ async def operate(request):
     if not isinstance(data,dict):
         raise web.HTTPBadRequest()
     key, action = data.get("id"), request.match_info["action"]
+    if action == "match":
+        return await response(store.match, data.get("kind"), data.get("workflow"))
     if action == "commit":
         return await response(store.save, key, data.get("title",""), data.get("note",""))
     if action == "skip":
         return await response(store.discard, key)
     if action == "transfer":
-        return await response(store.transfer, key, data.get("index"))
+        return await response(store.transfer, key, data.get("index"), data.get("carrySkin") is True,
+                              data.get("targetStage"))
     if action == "restore":
         return await response(store.restore, key)
     if action == "retry":

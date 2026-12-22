@@ -5,6 +5,7 @@ import torch
 
 OUTER, INNER, BOTH, DIRECT = "主体外侧", "主体内侧", "边界两侧", "直接使用允许范围"
 PLAIN, SHADOW, HEM, PIPING = "仅局部提示词", "接触阴影", "折边", "滚边"
+SPLIT_PROMPT = "蓝区独立采样"
 
 
 def masks(*items):
@@ -151,7 +152,7 @@ class RegionGuide:
             "图像":("IMAGE",), "区域":("MASK",), "正向":("CONDITIONING",), "clip":("CLIP",),
             "局部描述":("STRING",{"default":"","multiline":True,"dynamicPrompts":False}),
             "描述强度":("FLOAT",{"default":1.,"min":0.,"max":5.,"step":.05}),
-            "边缘形态":([PLAIN, SHADOW, HEM, PIPING],),
+            "边缘形态":([PLAIN, SHADOW, HEM, PIPING, SPLIT_PROMPT],),
             "细节宽度":("FLOAT",{"default":5.,"min":1.,"max":48.,"step":.5}),
             "形态强度":("FLOAT",{"default":.65,"min":0.,"max":1.,"step":.05})},
             "optional":{"参考轮廓":("MASK",), "回贴位置":("ATELIER_RECT",),
@@ -180,7 +181,7 @@ class RegionGuide:
         if not projected.any():
             return 图像, 正向, aligned, 负向
         output = 图像
-        if 边缘形态 != PLAIN and 形态强度:
+        if 边缘形态 not in (PLAIN, SPLIT_PROMPT) and 形态强度:
             if outlines is None:
                 outlines = regions
             delta = np.stack([projection(profile(m, 边缘形态, 细节宽度), 回贴位置, target) for m in outlines])
@@ -192,14 +193,90 @@ class RegionGuide:
             pos, neg = self.prompts(任务, 模型名, 内容, 分级, 局部描述, 额外排除, 使用方式)
 
             def masked(condition, text):
-                if not text or condition is None:
+                if condition is None or (not text and 边缘形态 != SPLIT_PROMPT):
                     return condition
                 encoded = nodes.CLIPTextEncode().encode(clip, text)[0]
+                if 边缘形态 == SPLIT_PROMPT:
+                    # An independent sampler owns the blue noise mask. Keep its
+                    # text active across the crop, including the context it sees.
+                    if 描述强度 >= 1:
+                        return encoded
+                    return nodes.ConditioningAverage().addWeighted(encoded, condition, 描述强度)[0]
                 local = nodes.ConditioningSetMask().append(encoded, aligned, "default", 描述强度)[0]
                 return condition + local
             正向 = masked(正向, pos)
             负向 = masked(负向, neg)
         return output, 正向, aligned, 负向
+
+
+def partition_edges(natural, noise, skin, blue, gray=None):
+    """Replace interior strokes with the shared edge, preserving the silhouette.
+
+    This is a ControlNet hint, never pixels for the VAE or the final composite.
+    Do not outline a skin-to-skin join or infer individual fastener positions.
+    """
+    kernel = np.ones((3, 3), np.uint8)
+    inner = (cv2.GaussianBlur(skin, (0,0), 1.2) >= .5).astype(np.uint8)
+    edge = cv2.morphologyEx(inner, cv2.MORPH_GRADIENT, kernel)
+    contact = cv2.dilate((blue >= .5).astype(np.uint8), kernel)
+    shared = cv2.GaussianBlur((edge*contact).astype(np.float32), (0,0), 1.05)
+    erase = cv2.dilate((noise > .18).astype(np.float32), np.ones((9,9), np.uint8))
+    erase = cv2.GaussianBlur(erase, (0,0), 1.4)
+    if gray is not None:
+        # Clearing the whole perimeter can make the sampler extend a dark
+        # background into skin. Restore only real, high-contrast Canny edges
+        # near the outside, never the old fabric lines across the interior.
+        rim = cv2.dilate((noise < .5).astype(np.uint8), np.ones((9,9), np.uint8))
+        contrast = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, np.ones((7,7), np.uint8))
+        erase[(rim > 0) & (contrast >= 90)] = 0
+    return np.maximum(natural*(1-erase), shared*1.35).clip(0,1)
+
+
+class PartitionControl:
+    CATEGORY = BoundaryBand.CATEGORY
+    FUNCTION = "run"
+    RETURN_TYPES = ("CONDITIONING","CONDITIONING","IMAGE","MASK")
+    RETURN_NAMES = ("正向","负向","轮廓控制图","局部皮肤")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{
+            "局部原图":("IMAGE",), "采样遮罩":("MASK",), "新皮肤":("MASK",),
+            "衔接区":("MASK",), "回贴位置":("ATELIER_RECT",),
+            "正向":("CONDITIONING",), "负向":("CONDITIONING",),
+            "方法":(["Canny SDXL","关闭"],),
+            "强度":("FLOAT",{"default":.65,"min":0.,"max":2.,"step":.05,
+                              "tooltip":"控制两种材质交界的轮廓，不指定纽扣位置。"}),
+            "结束比例":("FLOAT",{"default":.8,"min":0.,"max":1.,"step":.01}),
+            "采样扩边":("INT",{"default":0,"min":0,"max":32,
+                              "tooltip":"仅给第一遍采样补充上下文，不扩大回贴范围。单位为局部图像像素。"})},
+                "optional":{"轮廓模型":("CONTROL_NET",)}}
+
+    def run(self, 局部原图, 采样遮罩, 新皮肤, 衔接区, 回贴位置, 正向, 负向, 方法, 强度, 结束比例, 采样扩边=0, 轮廓模型=None):
+        from .skin import byte, mask8
+        src = byte(局部原图)
+        size = src.shape[:2]
+        noise = mask8(采样遮罩, size).astype(np.float32)/255
+        skin, blue = [projection(byte(m).astype(np.float32)/255, 回贴位置, size)
+                      for m in (新皮肤, 衔接区)]
+        hint = torch.zeros_like(局部原图)
+        if 方法 != "关闭" and 强度 and 结束比例:
+            import nodes
+            gray = cv2.cvtColor(src, cv2.COLOR_RGB2GRAY)
+            natural = cv2.Canny(gray, 60, 140).astype(np.float32)/255
+            edges = partition_edges(natural, noise, skin, blue, gray)
+            hint = torch.from_numpy(np.repeat(edges[...,None], 3, axis=2))[None]
+            control = 轮廓模型
+            if control is None:
+                control = nodes.ControlNetLoader().load_controlnet("control-lora-canny-rank256.safetensors")[0]
+            apply = nodes.ControlNetApplyAdvanced().apply_controlnet
+            正向, 负向 = apply(正向, 负向, control, hint, 强度, 0., 结束比例)
+        if 采样扩边:
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*采样扩边+1,)*2)
+            # Let the first sampler see beyond the edge. The second pass owns
+            # the original blue pixels, and the final paste still uses B02.
+            skin = cv2.dilate(skin, kernel)
+        return 正向, 负向, hint, torch.from_numpy(skin)[None]
 
 
 def reference_attention(region, repeats):
@@ -259,4 +336,5 @@ class SkinReference:
 
 
 NODES = [(BoundaryBand, "边界选区 · 内外侧与保护"), (RegionGuide, "局部引导 · 材质与边缘"),
-         (SkinReference, "红蓝分区 · 绿区特征参考")]
+         (SkinReference, "红蓝分区 · 绿区特征参考"),
+         (PartitionControl, "红蓝分区 · ControlNet 衣缘轮廓")]

@@ -14,8 +14,11 @@ import uuid
 from PIL import Image
 
 BRANCH = "atelier/image-versions"
-OUTPUTS = {"AtelierSave": "xixi", "AtelierExchange": "folds"}
-LABELS = {"xixi": "molotov", "folds": "褶皱控制"}
+OUTPUTS = {"AtelierSave": "xixi", "AtelierExchange": "folds", "AtelierLayerSave": "layers"}
+LABELS = {"xixi": "molotov", "folds": "褶皱控制", "layers": "半透明分层"}
+BRUSHES = ("AtelierBrush", "AtelierFoldCanvas", "AtelierLayerBrush")
+STAGES = {"AtelierSkinStage": "skinGen", "AtelierClothStage": "clothGen"}
+STAGE_TARGETS = {"skinGen": ("skinGen", "clothGen"), "clothGen": ("clothGen",)}
 ID = re.compile(r"[a-f0-9]{32}")
 TRANSFER = re.compile(r"Atelier_([a-f0-9-]{36})\.png")
 FORMATS = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp", "GIF": "gif", "BMP": "bmp",
@@ -50,9 +53,23 @@ def key_for(prompt_id):
     return uuid.uuid5(uuid.NAMESPACE_URL, "atelier-run:" + str(prompt_id)).hex
 
 
+def workflow_settings(graph):
+    """Compare saved controls and wiring, independent of canvas layout and link IDs."""
+    nodes = {str(n["id"]): (n["type"], n.get("mode", 0), n.get("widgets_values", []))
+             for n in graph["nodes"] if n["type"] not in ("Note", "MarkdownNote")}
+    links = {(str(src), out, str(dst), slot)
+             for _, src, out, dst, slot, *_ in graph.get("links", [])}
+    return nodes, links
+
+
+def same_products(a, b):
+    return (a["seeds"] == b["seeds"] and
+            [im["sha256"] for im in a["images"]] == [im["sha256"] for im in b["images"]])
+
+
 def primary_input(prompt):
     for node in prompt.values():
-        if node.get("class_type") in ("AtelierBrush", "AtelierFoldCanvas"):
+        if node.get("class_type") in BRUSHES:
             link = node["inputs"].get("原图")
             if isinstance(link, list):
                 return str(link[0])
@@ -186,12 +203,12 @@ class Versions:
                             seeds.append(str(args["固定种子"]))
                 crop = None
                 for node in prompt.values():
-                    if node.get("class_type") not in ("AtelierFoldCanvas", "AtelierBrush"):
+                    if node.get("class_type") not in BRUSHES:
                         continue
                     args = node["inputs"]
                     if args.get("方案") == "白袖示例":
                         crop = [1259,683,146,246]
-                    elif args.get("方案") == "自己画选区" and args.get("笔迹"):
+                    elif args.get("方案") in ("自己画选区", "红蓝分区") and args.get("笔迹"):
                         try:
                             box = json.loads(args["笔迹"]).get("box")
                             if isinstance(box, list) and len(box)==4 and all(isinstance(p,(int,float)) for p in box):
@@ -203,6 +220,12 @@ class Versions:
                 meta = dict(id=key, kind=kind, created=extra.get("create_time") or int(time.time()*1000),
                             workflowId=(workflow or {}).get("id"), graph=bool(workflow), legacy=legacy,
                             primary=primary, parent=origin, inputs=inputs, images=images, seeds=seeds, crop=crop)
+                for node in prompt.values():
+                    if node["class_type"] in STAGES:
+                        meta["stage"] = STAGES[node["class_type"]]
+                        meta["seeds"] = [str(s["inputs"]["seed"]) for s in prompt.values()
+                                         if s["class_type"] == "KSampler" and isinstance(s["inputs"].get("seed"), int)]
+                        break
                 write(folder / "manifest.json", meta)
                 write(folder / "prompt.json", prompt)
                 if workflow:
@@ -231,6 +254,43 @@ class Versions:
                 groups[name] = sorted(rows, key=lambda v: v["created"], reverse=True)
             return groups
 
+    def match(self, kind, workflow):
+        """Recover the viewed batch when a reopened graph has no execution output."""
+        if not isinstance(workflow, dict) or not workflow.get("id") or kind not in OUTPUTS.values():
+            raise ValueError("无效的工作流。")
+        try:
+            settings = workflow_settings(workflow)
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("无效的工作流参数。") from error
+        with self.lock:
+            data = self.catalog()
+            rows = data["pending"] + data["versions"]
+            checksums = {}
+            draft = None
+            for row in sorted(rows, key=lambda r: r["created"], reverse=True):
+                if not row["graph"] or row["kind"] != kind or row["workflowId"] != workflow["id"]:
+                    continue
+                # Identical settings can produce different images. Only prefer an older
+                # archive over the latest matching draft for the exact same batch content.
+                if draft and (not row.get("archived") or not same_products(draft, row)):
+                    continue
+                snapshot = read(self._path(row["id"]) / "workflow.json")
+                if workflow_settings(snapshot) != settings:
+                    continue
+                # Only resolve filenames recorded by capture, never paths from the request.
+                for item in row["inputs"]:
+                    name = item["name"]
+                    if name not in checksums:
+                        src = source_info(name, self.inputs, self.outputs)
+                        checksums[name] = digest(src) if src.is_file() else None
+                    if checksums[name] != item["sha256"]:
+                        break
+                else:
+                    if row.get("archived"):
+                        return row["id"]
+                    draft = row
+            return draft["id"] if draft else None
+
     def save(self, key, title, note):
         with self.lock:
             pending = self._location(key, True)
@@ -243,7 +303,7 @@ class Versions:
                 raise ValueError("名称最多 120 字，注释最多 4000 字。")
             self.verify_branch()
             data = read(pending / "manifest.json")
-            title = " ".join(title.split()) or LABELS[data["kind"]] + " · " + time.strftime(
+            title = " ".join(title.split()) or data.get("stage", LABELS[data["kind"]]) + " · " + time.strftime(
                 "%Y-%m-%d %H%M%S", time.localtime(data["created"]/1000))
             data.update(title=title, note=note.strip(), archived=int(time.time()*1000))
             rel = "snapshots/" + key
@@ -314,7 +374,7 @@ class Versions:
             write(self.state / "links" / (uid + ".json"), {"parent":parent, "sha256":item["sha256"]})
         return name
 
-    def transfer(self, key, index):
+    def transfer(self, key, index, carry_skin=False, target_stage=None):
         with self.lock:
             folder = self._location(key, False)
             if self._location(key, True).exists():
@@ -322,7 +382,35 @@ class Versions:
             data = read(folder / "manifest.json")
             if type(index) is not int or not 0 <= index < len(data["images"]):
                 raise ValueError("只能选一张已有成品。")
-            return self._copy_input(folder, data["images"][index], {"id":key,"index":index})
+            if target_stage is None and not carry_skin:
+                return self._copy_input(folder, data["images"][index], {"id":key,"index":index})
+            origin = data.get("stage")
+            if target_stage is None:  # Previously opened clients send only carrySkin.
+                target_stage = "clothGen"
+            if target_stage not in STAGE_TARGETS.get(origin, ()):
+                raise ValueError("请从皮肤阶段续修皮肤或转到衣物。衣物阶段只能继续修衣物。")
+            # Read the actual run, never the brush currently open in another tab.
+            prompt = read(folder / "prompt.json")
+            stages = [n["inputs"] for n in prompt.values() if STAGES.get(n["class_type"]) == origin]
+            if len(stages) != 1:
+                raise ValueError("无法确认所选成品对应的分步选区。")
+            stage = stages[0]
+            link = stage.get("修改范围")
+            brush = prompt.get(str(link[0]),{}).get("inputs",{}) if isinstance(link,list) and link else {}
+            if brush.get("方案") != "红蓝分区" or brush.get("原图") != stage.get("原图") or not brush.get("笔迹"):
+                raise ValueError("请使用已应用的红蓝分区，并将 02 和 03 连接到同一张输入图。")
+            record = json.loads(brush["笔迹"])
+            edges = json.loads(stage["手绘边缘"]) if stage.get("手绘边缘") else None
+            name = self._copy_input(folder, data["images"][index], {"id":key,"index":index})
+            record["id"] = name
+            record["key"] = data["images"][index]["sha256"]
+            record.pop("savedAt", None)
+            if edges:
+                edges["id"] = name
+            carry = {"name":name, "record":record, "edges":edges}
+            if target_stage == "clothGen":
+                carry["scope"] = stage.get("衣物范围","仅红蓝交叠") if origin == "clothGen" else "仅红蓝交叠"
+            return carry
 
     def restore(self, key):
         with self.lock:
@@ -343,7 +431,11 @@ class Versions:
                 nodes[item["node"]]["widgets_values"][0] = name
                 if primary:
                     for n in graph["nodes"]:
-                        if n["type"] in ("AtelierBrush","AtelierFoldCanvas") and n["widgets_values"][1]:
+                        if n["type"] in STAGES and n["widgets_values"][-1]:
+                            lines = json.loads(n["widgets_values"][-1])
+                            lines["id"] = name
+                            n["widgets_values"][-1] = json.dumps(lines, ensure_ascii=False)
+                        if n["type"] in BRUSHES and n["widgets_values"][1]:
                             raw = json.loads(n["widgets_values"][1])
                             raw["id"] = name
                             n["widgets_values"][1] = json.dumps(raw, ensure_ascii=False)

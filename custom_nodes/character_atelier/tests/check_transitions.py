@@ -2,13 +2,15 @@
 from pathlib import Path
 import sys
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import unittest
 
 import torch
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from transitions import BoundaryBand, RegionGuide, brush_seam, INNER, OUTER, BOTH, DIRECT, HEM, PLAIN, PIPING, SHADOW
+from transitions import partition_edges, SPLIT_PROMPT
 
 
 class Boundaries(unittest.TestCase):
@@ -46,6 +48,49 @@ class Boundaries(unittest.TestCase):
         self.assertIs(cond,prior)
         self.assertIs(neg,negative)
         self.assertFalse(preview.any())
+
+    def test_shared_edge_never_draws_the_whole_skin_outline(self):
+        skin = self.subject[0].numpy()
+        blue = np.zeros_like(skin)
+        blue[8:10,14:50] = 1
+        source = np.ones_like(skin)
+        edges = partition_edges(source, skin+blue, skin, blue)
+        self.assertGreater(edges[10,25],.7)
+        self.assertLess(edges[37,25],.01)
+        self.assertLess(edges[20,25],.01)
+        self.assertGreater(edges[0,0],.99)
+        none = partition_edges(source*0, skin, skin, blue*0)
+        self.assertFalse(none.any())
+
+    def test_perimeter_preserves_existing_silhouette_but_not_interior_or_weak_edges(self):
+        skin = self.subject[0].numpy()
+        gray = np.full(skin.shape, 215, np.uint8)
+        gray[:, :12] = 40
+        gray[:, 29:31] = 35
+        gray[:, 52:] = 194
+        canny = np.zeros_like(skin)
+        canny[:, [11, 29, 51]] = 1
+        hint = partition_edges(canny, skin, skin, skin*0, gray)
+        self.assertEqual(hint[24, 11], 1)
+        self.assertEqual(hint[24, 12], 0)
+        self.assertLess(hint[24, 29], .01)
+        self.assertLess(hint[24, 51], .01)
+
+    def test_separate_sampler_receives_only_local_text_and_blue_mask(self):
+        image=torch.rand(1,48,64,3)
+        nodes=Mock()
+        nodes.CLIPTextEncode.return_value.encode.side_effect=lambda clip,t:([[t,{}]],)
+        pos, neg = [["skin",{}]], [["cloth",{}]]
+        with patch.dict(sys.modules,{"nodes":nodes}),patch.object(
+                RegionGuide,"prompts",return_value=("buttons","skin")):
+            out,p,m,n=RegionGuide().run(image,self.subject,pos,None,"buttons",1,SPLIT_PROMPT,4,1,负向=neg)
+        self.assertIs(out,image)
+        self.assertEqual(pos,[["skin",{}]])
+        self.assertEqual(neg,[["cloth",{}]])
+        self.assertEqual(p,[["buttons",{}]])
+        self.assertEqual(n,[["skin",{}]])
+        self.assertTrue(torch.equal(m,self.subject))
+        nodes.ConditioningSetMask.assert_not_called()
 
     def test_sides_and_clipping(self):
         outer,inner,both = [BoundaryBand().run(self.subject,self.allow,k,5,0,self.protect)[0]

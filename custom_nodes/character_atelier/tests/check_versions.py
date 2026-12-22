@@ -40,6 +40,54 @@ class TestVersions(unittest.TestCase):
                  "77":{"images":[{"filename":"ignored.png","type":"temp"}]}, "9":{"seeds":["11, 99"]}}
         return dict(prompt=[0,"pid",api,extra,[]],status={"completed":True},outputs=outputs)
 
+    def test_skin_handoff_carries_the_selected_version_not_a_live_mask(self):
+        v=self.v
+        run=self.job()
+        prompt=run["prompt"][2]
+        strokes={"id":"in.png","size":[13,9],"maps":{"Canny SDXL":[]}}
+        record={"id":"in.png","m":"mask","seam":{"mask":"band"},"key":"old","savedAt":1}
+        prompt["3"]["inputs"].update(方案="红蓝分区",笔迹=json.dumps(record))
+        prompt["8"]=dict(class_type="AtelierSkinStage",inputs=dict(原图=["1",0],修改范围=["3",0],手绘边缘=json.dumps(strokes)))
+        prompt["15"]=dict(class_type="KSampler",inputs={"seed":4})
+        key=v.capture("skin",run)
+        row=v.save(key,"skin","")
+        self.assertEqual((row["stage"],row["seeds"]),("skinGen",["4"]))
+        prompt["3"]["inputs"]["笔迹"]=""
+        got=v.transfer(key,1,True)
+        self.assertEqual(got["edges"]["id"],got["name"])
+        self.assertEqual(got["record"]["id"],got["name"])
+        self.assertEqual(got["record"]["key"],row["images"][1]["sha256"])
+        self.assertEqual(got["record"]["seam"],record["seam"])
+        self.assertNotIn("savedAt",got["record"])
+        self.assertEqual((v.inputs/got["name"]).read_bytes(),(v.outputs/"1.png").read_bytes())
+        again=v.transfer(key,0,target_stage="skinGen")
+        self.assertEqual(again["record"]["m"],"mask")
+        self.assertEqual(again["edges"]["id"],again["name"])
+        self.assertNotIn("scope",again)
+        self.assertEqual(v.transfer(key,1,target_stage="clothGen")["scope"],"仅红蓝交叠")
+
+    def test_cloth_continuation_uses_its_own_saved_regions_and_scope(self):
+        v=self.v
+        run=self.job()
+        prompt=run["prompt"][2]
+        record={"id":"in.png","m":"skin-and-protection","seam":{"mask":"revised band"}}
+        prompt["3"]["inputs"].update(方案="红蓝分区",笔迹=json.dumps(record))
+        prompt["8"]=dict(class_type="AtelierClothStage",inputs=dict(原图=["1",0],修改范围=["3",0],
+            衣物范围="整个有效红区",手绘边缘=json.dumps({"id":"in.png","maps":{"Canny SDXL":[{"width":2}]}})))
+        key=v.capture("cloth",run)
+        row=v.save(key,"cloth","")
+        with self.assertRaisesRegex(ValueError,"衣物阶段"):
+            v.transfer(key,0,target_stage="skinGen")
+        tail=v.transfer(key,1,target_stage="clothGen")
+        self.assertEqual(tail["scope"],"整个有效红区")
+        self.assertEqual(tail["record"]["id"],tail["name"])
+        self.assertEqual(tail["record"]["key"],row["images"][1]["sha256"])
+        self.assertEqual(tail["record"]["m"],record["m"])
+        self.assertEqual(tail["record"]["seam"],record["seam"])
+        self.assertEqual(tail["edges"]["id"],tail["name"])
+        self.assertEqual(tail["edges"]["maps"]["Canny SDXL"],[{"width":2}])
+        self.assertIsInstance(v.transfer(key,1),str)
+
     def test_siblings_are_explicit_and_git_tracks_the_snapshot(self):
         v=self.v
         key=v.capture("A",self.job())
@@ -53,7 +101,8 @@ class TestVersions(unittest.TestCase):
         self.assertEqual(git(v.code,"status","--porcelain"),"")
         files=git(v.archive,"ls-tree","-r","--name-only","HEAD").splitlines()
         self.assertEqual(len(files),6)
-        self.assertFalse(any("DO_NOT_EXPORT" in (v.archive/f).read_text() for f in files if f.endswith(".json")))
+        self.assertFalse(any("DO_NOT_EXPORT" in (v.archive/f).read_text(encoding="utf-8")
+                             for f in files if f.endswith(".json")))
         self.assertEqual(read(v._path(key)/"manifest.json")["seeds"],["11, 99"])
         for i in (1,0):
             name=v.transfer(key,i)
@@ -79,6 +128,43 @@ class TestVersions(unittest.TestCase):
         self.assertEqual(v.catalog()["dismissed"],{"workflow":1})
         self.assertEqual((v.outputs/"0.png").read_bytes(),before)
         self.assertEqual(git(v.archive,"rev-list","--count","HEAD"),"1")
+
+    def test_reopened_workflow_matches_settings_links_and_current_input(self):
+        v=self.v
+        job=self.job()
+        graph=job["prompt"][3]["extra_pnginfo"]["workflow"]
+        graph["links"]=[[8,1,0,3,0,"IMAGE"]]
+        graph["nodes"].append({"id":4,"type":"AtelierSettings","widgets_values":[0.85]})
+        saved=v.capture("saved",job)
+        v.save(saved,"first","")
+        job["prompt"][3]["create_time"]=2
+        settings=graph["nodes"][-1]
+        settings["widgets_values"]=[1]
+        draft=v.capture("other-tab",job)
+        self.assertEqual(v.match("xixi",graph),draft)
+        settings.update(widgets_values=[0.85],pos=[300,100])
+        graph["nodes"].reverse()
+        graph["links"][0][0]=31
+        self.assertEqual(v.match("xixi",graph),saved)
+        self.assertIsNone(v.match("folds",graph))
+        self.assertIsNone(v.match("xixi",{**graph,"id":"other"}))
+        self.assertIsNone(v.match("xixi",{**graph,"links":[]}))
+        Image.new("RGB",(13,9),"green").save(v.inputs/"in.png")
+        self.assertIsNone(v.match("xixi",graph))
+        self.assertEqual([r["id"] for r in v.catalog()["pending"]],[draft])
+
+    def test_same_settings_require_the_whole_batch_to_be_identical(self):
+        v=self.v
+        job=self.job()
+        graph=job["prompt"][3]["extra_pnginfo"]["workflow"]
+        saved=v.capture("saved",job)
+        v.save(saved,"first","")
+        v.capture("duplicate",self.job(created=2))
+        self.assertEqual(v.match("xixi",graph),saved)
+        Image.new("RGB",(13,9),"green").save(v.outputs/"1.png")
+        latest=v.capture("new-result",self.job(created=3))
+        self.assertEqual(v.match("xixi",graph),latest)
+        self.assertEqual(len(v.catalog()["pending"]),2)
 
     def test_invalid_data_never_stages_a_partial_commit(self):
         job=self.job()
