@@ -1,15 +1,19 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { controls, bindImageMasks } from "./controls.mjs?prompts=3";
-import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs";
-import { upgradePromptWiring } from "./prompt_upgrade.mjs";
-import { installVersionGuard } from "./versions.mjs";
+import { controls, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261222.5";
+import { installPreviewCache } from "./last_result.mjs?rev=20261222.2";
+import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
+import { upgradePromptWiring, fitSkinControls } from "./prompt_upgrade.mjs?skin=2";
+import { installVersionGuard } from "./versions.mjs?rev=20261222.2";
 import { syncInputImages } from "./handoff_inputs.mjs";
-import { installVersionSidebar } from "./version_sidebar.mjs";
+import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261222.2";
 
 app.registerExtension({
   name: "CharacterAtelier.Native",
-  beforeConfigureGraph(graph){upgradePromptWiring(graph)},
+  beforeConfigureGraph(graph){
+    upgradePromptWiring(graph);
+    fitSkinControls(graph);
+  },
   loadedGraphNode(node){
     normalizeSettings(node);
   },
@@ -20,16 +24,18 @@ app.registerExtension({
     const graph=app.rootGraph||app.graph;
     bindImageMasks(graph,api);
     await syncInputImages(graph,api);
+    restorePreviews(graph,app,api);
   },
   setup() {
+    installPreviewCache(app,api);
     installVersionGuard(app,api);
     installVersionSidebar(app,api);
     // A link to an additional native workflow tab, only on explicit navigation.
     const choice = new URLSearchParams(location.search).get("atelier");
-    if (!["01", "xixi", "molotov", "folds"].includes(choice)) return;
+    if (!["01", "xixi", "molotov", "folds", "layers", "redblue", "skinGen", "clothGen"].includes(choice)) return;
     setTimeout(async () => {
       try {
-        let name = {xixi:"molotov",molotov:"molotov",folds:"褶皱控制","01":"01_SDXL_Detail"}[choice];
+        let name = {xixi:"molotov",molotov:"molotov",redblue:"molotov · 红蓝分区 824f70c6",folds:"褶皱控制",layers:"半透明分层","01":"01_SDXL_Detail",skinGen:"skinGen",clothGen:"clothGen"}[choice];
         const path = choice === "01" ? "Character_Atelier/" + name : name;
         let res = await api.getUserData("workflows/" + path + ".json");
         if(res.status===404&&choice==="xixi"){

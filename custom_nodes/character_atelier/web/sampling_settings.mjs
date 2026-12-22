@@ -1,6 +1,41 @@
+import {drawingScheme} from "./mask_store.mjs?rev=20261222";
+
 // Read the preset table from AtelierSettings' node definition. The UI never
 // writes the resolved amount/seed back into their editable zero-valued fields.
 export const AUTO_SETTINGS="自动（任务预设）";
+
+// Build a separate, CPU-only job from the connected D07 branch. Never queue
+// the full graph (which contains a sampler, a save node and version tracking).
+export function skinPreviewJob(graph,id){
+  const base=graph[id],prompt={};
+  if(base?.class_type!=="AtelierSkinBase")throw Error("无法读取新皮肤打底节点。");
+  const allowed=new Set(["LoadImage","LoadImageMask","AtelierBrush","AtelierOrangeMask","AtelierGreenMask",
+    "AtelierPalette","AtelierSettings","AtelierSkinBase","MaskComposite"]);
+  function include(key){
+    if(Object.hasOwn(prompt,key))return;
+    const node=graph[key];
+    if(!allowed.has(node?.class_type))throw Error("预览仅支持本工作流的加载图像、蒙版、肤色和参数节点。");
+    const inputs={...node.inputs};
+    if(node.class_type==="AtelierSettings"&&Array.isArray(inputs.模型)){
+      const loader=graph[inputs.模型[0]];
+      if(loader?.class_type!=="AtelierModelLoader"||typeof loader.inputs.模型!=="string")
+        throw Error("预览无法读取所选模型。");
+      inputs.模型=loader.inputs.模型;
+    }
+    prompt[key]={class_type:node.class_type,inputs};
+    for(const v of Object.values(inputs))if(Array.isArray(v))include(v[0]);
+  }
+  include(id);
+  const origin=prompt[base.inputs.原图?.[0]]?.inputs.image;
+  if(!origin)throw Error("请连接 01 原图。");
+  const layer=prompt[base.inputs.新皮肤?.[0]];
+  const brush=layer?.class_type==="MaskComposite"
+    ? prompt[layer.inputs.destination?.[0]]?.inputs : layer?.inputs;
+  const record=brush?.方案===drawingScheme(brush?.方案)&&brush.笔迹?JSON.parse(brush.笔迹):null;
+  prompt.skinPreview={class_type:"PreviewImage",inputs:{images:[String(id),0]}};
+  prompt.knownPreview={class_type:"MaskPreview",inputs:{mask:[String(id),1]}};
+  return {prompt,origin,box:record?.box,mode:base.inputs.打底方式||"智能打底"};
+}
 const legacy="跟随示例";
 const automatic=v=>v===AUTO_SETTINGS||v===legacy;
 const field=(node,key)=>node?.widgets?.find(w=>w.name===key);

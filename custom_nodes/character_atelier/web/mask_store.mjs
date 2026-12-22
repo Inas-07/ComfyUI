@@ -1,6 +1,9 @@
 // Keep private masks in ComfyUI user data. A filename alone is unsafe when
 // an upload replaces an existing image. Identical files share one record.
 const pending=new Map();
+export const splitScheme="红蓝分区";
+export const drawingScheme=scheme=>scheme===splitScheme?splitScheme:"自己画选区";
+export const drawingScope=(scheme,scope)=>scheme===splitScheme?"red_blue_masks":scope;
 
 export async function maskStore(api,id,folds=false,scope="masks"){
   if(!id)throw Error("请先选择立绘。");
@@ -45,9 +48,9 @@ export async function restoreMask(node,api,source,value,set,manual=false,switche
   if(!id)return;
   const original=value(node,"笔迹"),scheme=value(node,"方案");
   if(!manual&&scheme==="使用右键蒙版")return;
-  if(!manual&&!switched&&scheme!=="自己画选区"&&!node.properties.restoreImageMask)return;
+  if(!manual&&!switched&&scheme!==drawingScheme(scheme)&&!node.properties.restoreImageMask)return;
   const embedded=original&&JSON.parse(original);
-  const store=await maskStore(api,id,node.type==="AtelierFoldCanvas",scope);
+  const store=await maskStore(api,id,node.type==="AtelierFoldCanvas",drawingScope(scheme,scope));
   const matches=embedded&&(embedded.key?embedded.key===store.key:embedded.id===id);
   // Preserve intentionally saved workflow snapshots. Switching images or using
   // the restore button explicitly loads the latest per-image version.
@@ -66,11 +69,11 @@ export async function restoreMask(node,api,source,value,set,manual=false,switche
       return;
     }
     if(switched||embedded&&!matches){
-      set(node,"笔迹","");set(node,"方案","自己画选区");
+      set(node,"笔迹","");set(node,"方案",drawingScheme(scheme));
     }
     return;
   }
-  set(node,"笔迹",JSON.stringify(selected));set(node,"方案","自己画选区");
+  set(node,"笔迹",JSON.stringify(selected));set(node,"方案",drawingScheme(scheme));
   syncPalette?.(node,selected);
   if(manual)alert(selected===draft?"已恢复草稿。确认后在画笔窗口点「应用到节点」。":"已恢复本图的蒙版和草图。");
 }

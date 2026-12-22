@@ -5,7 +5,34 @@ import {MaskLayer,scopeFor,splitPixel} from "../web/mask_layers.mjs";
 import {maskStore,restoreMask} from "../web/mask_store.mjs";
 import {dragRect} from "../web/selection.mjs";
 import {stripeLayer,paintCoverage} from "../web/layer_peek.mjs";
-import {outerAlpha} from "../web/seam.mjs";
+import {outerAlpha,SeamMask,bridgePaintedEdges} from "../web/seam.mjs";
+
+test("seam preview repairs short painted gaps but never skips a blank or crosses a row",()=>{
+  const red=Uint8Array.of(255,41,0,0,0, 255,0,0,0,255);
+  const orange=Uint8Array.of(0,0,29,60,255, 0,0,41,255,0);
+  bridgePaintedEdges(red,orange,5,2);
+  assert.deepEqual([...red],[255,255,0,0,0, 255,0,0,0,255]);
+  assert.deepEqual([...orange],[0,0,255,255,255, 0,0,41,255,0]);
+});
+
+test("B02 green overlap releases only red/orange coverage for the live seam",()=>{
+  const rgba=values=>Uint8ClampedArray.from(values.flatMap(a=>[0,0,0,a]));
+  const layer=values=>({mask:{getContext:()=>({getImageData:()=>({data:rgba(values)})})}});
+  const green=layer([255,255,255,255,255,0]);
+  const seam={w:6,h:1,width:4,red:layer([255,0,91,0,255,255]),green,
+    orange:layer([255,255,0,0,0,0]),original:()=>rgba([255,255,255,255,0,255]),
+    manual:true,clip(){}};
+  function read(){
+    SeamMask.prototype.refreshSources.call(seam);
+    return [[...seam.region.skin],[...seam.region.allowed]];
+  }
+  const locked=[[0,0,0,0,0,0],[0,0,0,0,0,255]];
+  assert.deepEqual(read(),locked);
+  green.allowOverlap=true;
+  assert.deepEqual(read(),[[255,255,0,0,0,0],[0,0,91,0,0,255]]);
+  green.allowOverlap=false;
+  assert.deepEqual(read(),locked);
+});
 
 test("automatic seam is an outer strip with red permissions and a feathered limit",()=>{
   const red=new Uint8ClampedArray(15*15).fill(255),skin=new Uint8ClampedArray(15*15);

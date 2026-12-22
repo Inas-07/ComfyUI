@@ -19,6 +19,17 @@ function fixture(){
 }
 const mask=(id,m)=>({id,m,box:[0,0,20,40],base:"",ink:""});
 
+test("red/blue mode survives source changes without reading legacy orange records",async()=>{
+  const {api,n,restore}=fixture();
+  await (await maskStore(api,"a")).save(mask("a","legacy"));
+  await (await maskStore(api,"a",false,"red_blue_masks")).save(mask("a","split"));
+  n.方案="红蓝分区";
+  await restore();assert.equal(JSON.parse(n.笔迹).m,"split");
+  n.image="b";await restore(true);assert.equal(n.笔迹,"");assert.equal(n.方案,"红蓝分区");
+  n.image="a";await restore(true);assert.equal(JSON.parse(n.笔迹).m,"split");
+  n.方案="自己画选区";await restore(true);assert.equal(JSON.parse(n.笔迹).m,"legacy");
+});
+
 test("switching and renaming images restores the matching mask only",async()=>{
   const {api,n,images,restore}=fixture();
   await (await maskStore(api,"a")).save(mask("a","first"));

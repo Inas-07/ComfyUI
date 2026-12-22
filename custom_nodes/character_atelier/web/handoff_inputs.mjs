@@ -1,3 +1,6 @@
+export const brushTypes=["AtelierBrush","AtelierFoldCanvas","AtelierLayerBrush"];
+export const keepAlpha="保留原图 Alpha";
+
 // ComfyUI checks media against the combo at graph load, before a prompt is
 // submitted. A new continuation file can be newer than that combo's options.
 function choices(widget){
@@ -15,7 +18,7 @@ export function registerInputImage(widget,name){
 
 export async function syncInputImages(graph,api){
   const nodes=graph?._nodes||[];
-  if(!nodes.some(n=>["AtelierBrush","AtelierFoldCanvas","AtelierSave","AtelierExchange"].includes(n.type)))return;
+  if(!nodes.some(n=>brushTypes.includes(n.type)||["AtelierSave","AtelierExchange","AtelierLayerSave"].includes(n.type)))return;
   const missing=[];
   for(const n of nodes){
     if(n.type!=="LoadImage")continue;

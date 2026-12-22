@@ -1,13 +1,20 @@
-import {reviewImages} from "./version_preview.mjs";
+import {reviewImages,localPreview} from "./version_preview.mjs?rev=20261222";
 
 export const path="/character_atelier/versions";
-export const workflows={folds:"褶皱控制",xixi:"molotov"};
-export const editorType=type=>type==="AtelierSave"||type==="AtelierExchange";
-export const workflowKind=node=>node.type==="AtelierExchange"?"folds":"xixi";
+export const workflows={folds:"褶皱控制",xixi:"molotov",layers:"半透明分层",skinGen:"skinGen",clothGen:"clothGen"};
+const outputs={AtelierSave:"xixi",AtelierExchange:"folds",AtelierLayerSave:"layers"};
+export const editorType=type=>Object.hasOwn(outputs,type);
+export const workflowKind=node=>outputs[node.type]||"xixi";
+export function stageOf(node){
+  const stages=node?.graph?._nodes||[];
+  if(stages.some(n=>n.type==="AtelierSkinStage"))return "skinGen";
+  if(stages.some(n=>n.type==="AtelierClothStage"))return "clothGen";
+}
 export const asset=(api,row,index,input=false)=>api.apiURL(path+"/"+row.id+"/"+(input?"input":"output")+"/"+index);
 export const primary=row=>row.inputs.findIndex(image=>image.node===row.primary);
 export const stamp=row=>new Date(row.created).toLocaleString("zh-CN",{hour12:false,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
-export const title=row=>row.title||workflows[row.kind]+" · "+stamp(row);
+const stageName=row=>workflows[row.stage]||workflows[row.kind];
+export const title=row=>row.title||stageName(row)+" · "+stamp(row);
 export const libraryEvents=new EventTarget();
 
 export async function service(api,action="",data){
@@ -34,14 +41,43 @@ export function forest(versions){
   return [...roots.values()];
 }
 
-export function currentRun(data,node){
+export function currentRun(data,node,run=node.caRun){
   const kind=workflowKind(node),id=node.graph?.id;
-  const matches=r=>r.kind===kind&&(!r.workflowId||!id||r.workflowId===id);
+  // A second tab or an API job can finish with the same workflow ID.
+  // Once E06 has reported a run, never substitute another pending batch.
+  if(run)return data.pending.find(r=>r.id===run&&r.kind===kind&&
+    (!r.workflowId||!id||r.workflowId===id));
+  if(!id)return;
+  const matches=r=>r.kind===kind&&r.workflowId===id;
   const row=data.pending.find(matches);
   if(!row)return;
   if(data.versions.some(v=>matches(v)&&v.created>row.created))return;
   if(row.created<=(data.dismissed?.[row.workflowId||kind]||0))return;
   return row;
+}
+
+export async function viewedRun(api,app,data,node){
+  if(node.caRun)return node.caRun;
+  // ComfyUI can restore a tab's outputs without calling onExecuted again.
+  // Receiving a new input explicitly clears caRun, leaving the old preview stale.
+  const output=node.caRun===null?null:app.nodeOutputs?.[node.id];
+  if(output?.atelier_run?.[0])return output.atelier_run[0];
+  const graph=node.graph,kind=workflowKind(node);
+  if(!graph?.id)return;
+  const matches=r=>r.kind===kind&&r.workflowId===graph.id;
+  const images=node.caRun===null?null:output?.images||node.images;
+  if(images?.length&&images.every(im=>im.filename&&im.type==="output")){
+    const rows=[...data.pending,...data.versions].filter(r=>matches(r)&&
+      r.images?.length===images.length&&r.images.every((im,i)=>im.name===images[i].filename));
+    if(rows.length===1)return rows[0].id;
+  }
+  // Compare snapshots only when a cold reopen would prompt for a batch
+  // that may belong to another set of parameters under this workflow ID.
+  if(!graph.serialize||!currentRun(data,node)||!data.versions.some(matches))return;
+  const id=await service(api,"match",{kind,workflow:graph.serialize()});
+  const draft=data.pending.find(r=>r.id===id);
+  if(draft&&draft.created<=(data.dismissed?.[graph.id]||0))return;
+  return id;
 }
 
 export function el(p,tag,cls="",text=""){
@@ -96,9 +132,15 @@ async function decide(api,row,beforeRun){
   const body=el(d,"div","av-review-body");
   const host=el(body,"section","av-review-view"),side=el(body,"aside","av-review-side");
   const items=row.images.map((image,i)=>({name:image.name,url:asset(api,row,i)}));
-  el(side,"small","av-muted",workflows[row.kind]+"　·　"+stamp(row));
-  el(side,"h2","","本批成品 · "+items.length+" 张");
-  reviewImages({dialog:d,host,side,items,crop:row.crop,el,action});
+  el(side,"small","av-muted",stageName(row)+"　·　"+stamp(row));
+  el(side,"h2","",(row.kind==="xixi"?"E06 最终成品":"本批成品")+" · "+items.length+" 张");
+  const preview=reviewImages({dialog:d,host,side,items,crop:row.crop,el,action});
+  if(row.kind==="xixi"&&items.length===1&&row.workflowId){
+    // The temporary decode is optional. Never delay review or saving for it.
+    localPreview(api,row).then(url=>{
+      if(url&&d.open)preview.addReference(url);
+    }).catch(error=>console.warn("无法读取同轮局部原图",error));
+  }
   const fields=el(side,"div","av-review-fields");
   el(fields,"p","","整批留档");
   el(fields,"small","av-muted","保存全部成品、输入和工作流参数。");
@@ -140,7 +182,9 @@ export function installVersionGuard(app,api){
     try{
       const data=await service(api);
       if(data.warnings?.length&&!confirm("上次留档准备失败。可在版本树中重试。仍要运行吗？"))return false;
-      const row=currentRun(data,node);
+      const run=await viewedRun(api,app,data,node);
+      if(node.graph!==app.graph)return false;
+      const row=currentRun(data,node,run);
       if(row&&!await decide(api,row,true))return false;
       if(node.graph!==app.graph)return false;
     }catch(e){
@@ -151,12 +195,12 @@ export function installVersionGuard(app,api){
   queue.atelierGuard=true;app.queuePrompt=queue;
 }
 
-export async function archiveCurrent(api,node){
-  if(!node.caRun)return;
+export async function archiveCurrent(api,node,run=node.caRun){
+  if(!run)return;
   const data=await service(api);
-  const stored=data.versions.find(r=>r.id===node.caRun);
+  const stored=data.versions.find(r=>r.id===run);
   if(stored)return stored;
-  const draft=data.pending.find(r=>r.id===node.caRun);
+  const draft=data.pending.find(r=>r.id===run);
   if(!draft)throw Error("本次成品暂未就绪或已放弃。可在版本树中查看已保存版本。");
   return decide(api,draft,false);
 }
@@ -176,7 +220,7 @@ export function createVersionTree({d,nav,api,select,retry,sidebar=false}){
       const root=rootIndex!==undefined;
       tip.replaceChildren();
       el(tip,"strong","",root?"原图 · "+row.inputs[rootIndex].name:title(row));
-      el(tip,"small","",root?"续修起点":workflows[row.kind]+" · "+row.images.length+" 张 · "+stamp(row));
+      el(tip,"small","",root?"续修起点":stageName(row)+" · "+row.images.length+" 张 · "+stamp(row));
       const strip=el(tip,"div","av-strip");
       if(root)picture(strip,api,row,rootIndex,true);
       else row.images.slice(0,6).forEach((_,i)=>picture(strip,api,row,i));
@@ -202,7 +246,7 @@ export function createVersionTree({d,nav,api,select,retry,sidebar=false}){
     const box=el(b,"div");
     el(box,"strong","",title(row));
     const edge=row.parent?"来自 #"+(row.parent.index+1)+"　":"";
-    el(box,"small","",edge+workflows[row.kind]+" · "+row.images.length+" 张");
+    el(box,"small","",edge+stageName(row)+" · "+row.images.length+" 张");
     tooltip(b,row);
     if(children.length){
       const list=el(li,"ul","av-branches");
@@ -248,11 +292,15 @@ export function chooseVersion(data,node,focus){
   const requested=all.find(v=>v.id===focus);
   if(requested)return requested;
   if(!node)return data.versions[0]||data.pending[0];
-  return currentRun(data,node)||data.pending.find(v=>v.kind===workflowKind(node))||all[0];
+  const stage=stageOf(node);
+  return currentRun(data,node)||(stage&&all.find(v=>v.stage===stage))||
+    data.pending.find(v=>v.kind===workflowKind(node))||all[0];
 }
 
 export async function openLibrary({api,app,node,send,preferred,historyFirst=false}){
   let data=await service(api);
+  let focus=historyFirst?data.versions[0]?.id:preferred;
+  if(!focus&&node)focus=await viewedRun(api,app,data,node);
   const {d,head,close}=sheet("图像版本树");
   const layout=el(d,"div","av-layout"),nav=el(layout,"aside","av-nav"),body=el(layout,"section","av-detail");
   const drafts=new Map(),picks=new Map();
@@ -293,7 +341,7 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
     body.replaceChildren();
     const top=el(body,"div","av-heading");
     const heading=el(top,"div");
-    el(heading,"small","",workflows[row.kind]+"　·　"+stamp(row)+"　·　"+row.images.length+" 张成品");
+    el(heading,"small","",stageName(row)+"　·　"+stamp(row)+"　·　"+row.images.length+" 张成品");
     el(heading,"h2","",pending?(row.legacy?"历史运行 · 待留档":"本次生成 · 待留档"):row.title);
     if(row.parent){
       const parent=data.versions.find(v=>v.id===row.parent.id);
@@ -323,6 +371,9 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
         const [x,y,w,h]=row.crop,side=Math.max(w,h);
         const crop=el(b,"canvas");crop.width=crop.height=420;
         image.addEventListener("load",()=>crop.getContext("2d").drawImage(image,x+(w-side)/2,y+(h-side)/2,side,side,0,0,420,420));
+        // The default layer crop hides the source image before layout. A
+        // display:none lazy image cannot supply pixels to the canvas.
+        if(row.kind==="layers")image.loading="eager";
       }
       const label=im.name.match(/_(prompt|sketch|lineart|softedge|warp)_(\d+)_\d+_?\.png$/);
       const method={prompt:"提示词",sketch:"草图",lineart:"Lineart",softedge:"SoftEdge",warp:"变形"};
@@ -332,10 +383,14 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
     const tools=el(foot,"div","av-actions");
     const full=el(tools,"a","av-link","查看所选原图尺寸");full.target="_blank";full.rel="noopener";
     select(selected);
-    if(row.crop)action(tools,"查看局部",b=>{b.textContent=grid.classList.toggle("av-crop")?"查看整图":"查看局部"});
+    if(row.crop){
+      const local=row.kind==="layers";
+      grid.classList.toggle("av-crop",local);
+      action(tools,local?"查看整图":"查看局部",b=>{b.textContent=grid.classList.toggle("av-crop")?"查看整图":"查看局部"});
+    }
     if(row.graph)action(tools,"打开当时的工作流副本",()=>work(async()=>{
       const graph=await service(api,"restore",{id:row.id});
-      await app.loadGraphData(graph,true,true,workflows[row.kind]+" · 快照 "+row.id.slice(0,8));
+      await app.loadGraphData(graph,true,true,stageName(row)+" · 快照 "+row.id.slice(0,8));
       d.close();
     }));
     if(row.seeds?.length)el(foot,"small","av-muted","实际种子　"+row.seeds.join(" / "));
@@ -355,8 +410,9 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
       }),"av-primary");
     }else el(actions,"small","av-muted",row.revision?"Git · "+row.revision:"版本 · "+row.id.slice(0,8));
     const dest=el(actions,"select");dest.setAttribute("aria-label","发送到");
-    for(const [key,label] of Object.entries(workflows))dest.add(new Option("发送到 "+label,key));
-    dest.value=row.kind==="folds"?"xixi":"folds";
+    const targets=row.stage==="skinGen"?["skinGen","clothGen"]:row.stage==="clothGen"?["clothGen"]:Object.keys(workflows);
+    for(const key of targets)dest.add(new Option((row.stage===key?"继续 ":"发送到 ")+workflows[key],key));
+    dest.value=row.stage||(row.kind==="xixi"?"folds":"xixi");
     const sendTo=open=>work(async()=>{
       const key=dest.value;
       if(pending)await service(api,"commit",readFields());
@@ -370,8 +426,11 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
     });
     action(actions,pending?"留档并只发送":"只发送",()=>sendTo(false));
     action(actions,pending?"留档并续修":"续修所选图片",()=>sendTo(true),"av-primary");
+    if(row.stage)el(foot,"small","av-muted",row.stage==="skinGen"?
+      "继续修皮肤时选 skinGen。皮肤定稿后选 clothGen。随图带入所选版本的蒙版和手绘边缘。":
+      "继续修衣物时，保留所选版本的蒙版、手绘边缘和衣物范围。");
     el(foot,"small","av-muted",pending?"留档包含本批全部图片。续修只带选中的一张，其他图片随时可从树中选用。":"从同一版本重新选图可建立另一条分支。副本不会覆盖原工作流。");
   }
   action(head,"刷新",()=>work(()=>reload(current?.id)));
-  drawTree(historyFirst?data.versions[0]?.id:preferred);
+  drawTree(focus);
 }

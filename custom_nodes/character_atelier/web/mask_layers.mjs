@@ -5,7 +5,7 @@ import {suggestSamples,formatPalette,validTones} from "./skin_match.mjs";
 
 export const roles=["edit","skin","ref"];
 export const standalone={AtelierRedMask:"edit",AtelierOrangeMask:"skin",AtelierGreenMask:"ref"};
-export const scopeFor=type=>standalone[type]?"single_"+standalone[type]:"masks";
+export const scopeFor=type=>type==="AtelierLayerBrush"?"extraction_masks":standalone[type]?"single_"+standalone[type]:"masks";
 export const palette=["#ff435c","#ffa822","#06bc91","#608dff"];
 const canvas=(w,h)=>Object.assign(document.createElement("canvas"),{width:w,height:h});
 const ctx=c=>c.getContext("2d",{willReadFrequently:true});
@@ -128,8 +128,8 @@ export class OrangeMask extends MaskLayer{
 
 export class GreenMask extends MaskLayer{
   constructor(w,h){
-    super(w,h,2,"绿色 · 取色保护","从原图手部或脸部取色。绿色优先锁定原始像素。");
-    this.source="manual";this.tones="";
+    super(w,h,2,"绿色 · 取色保护","在原图皮肤上取色，避开高光、衣物和轮廓线。");
+    this.source="manual";this.tones="";this.allowOverlap=false;
   }
   freeze(){super.freeze();this.originalSource=this.source;this.originalTones=this.tones}
   reset(){super.reset();this.source=this.originalSource||"manual";this.tones=this.originalTones||""}
@@ -144,7 +144,9 @@ export class GreenMask extends MaskLayer{
   }
   sample(pixels,red,orange){
     const g=ctx(canvas(this.w,this.h));
-    for(const layer of [red,orange])if(layer)g.drawImage(layer.mask,0,0);
+    if(!this.allowOverlap){
+      for(const layer of [red,orange])if(layer)g.drawImage(layer.mask,0,0);
+    }
     const result=suggestSamples(pixels,this.w,this.h,g.getImageData(0,0,this.w,this.h).data);
     if(!result)throw Error("未找到可靠的肤色。请在绿色层手动涂抹手部或脸部。");
     this.add({kind:"auto",samples:result.samples,step:result.step,tones:formatPalette(result.tones)});

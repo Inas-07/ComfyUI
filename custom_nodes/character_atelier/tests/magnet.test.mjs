@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {edgeTracer,polygonLasso} from "../web/magnet.mjs";
+import {edgeTracer,openEdgePath,polygonLasso} from "../web/magnet.mjs";
+
+test("B03 keeps the last clicked endpoint even near the first, with no closing or fill",()=>{
+  const path=openEdgePath({width:400,height:240},{scale:1},[60,40,120,100],piece=>assert.equal(piece,undefined));
+  const click=p=>{path.start(p,{button:0});path.end()};
+  click([21,90]);
+  assert.equal(path.count,0);
+  const points=[[70,50],[140,50],[150,120],[72,52]];
+  for(const p of points)click(p);
+  path.hover([92,130],{buttons:0});
+  path.close();
+  assert.equal(path.canClose,false);
+  assert.equal(path.closed,false);
+  assert.deepEqual(path.points,points);
+  path.start([70,80],{button:2});path.end();
+  assert.deepEqual(path.points,points.slice(0,-1));
+  path.undo();
+  const line=path.points;
+  path.clear();
+  assert.deepEqual(line,points.slice(0,2));
+  assert.deepEqual(path.points,[]);
+});
 
 test("a polygon only adds vertices on clicks, ignoring drag samples and hover",()=>{
   const tool=polygonLasso({width:400,height:240},{scale:1},()=>{});

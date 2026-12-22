@@ -1,5 +1,5 @@
-import {action,createVersionTree,el,libraryEvents,loadLibraryStyle,service} from "./versions.mjs";
-import {showVersions} from "./exchange.mjs";
+import {action,createVersionTree,el,libraryEvents,loadLibraryStyle,service} from "./versions.mjs?rev=20261222.2";
+import {showVersions} from "./exchange.mjs?rev=20261222.2";
 
 const id="atelier-versions";
 

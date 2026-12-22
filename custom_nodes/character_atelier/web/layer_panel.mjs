@@ -1,9 +1,9 @@
-import {RedMask,OrangeMask,GreenMask,standalone,roles,scopeFor} from "./mask_layers.mjs";
+import {MaskLayer,RedMask,OrangeMask,GreenMask,standalone,roles,scopeFor} from "./mask_layers.mjs";
 import {memoryKey,validTones} from "./skin_match.mjs";
 import {smartPicker} from "./selection.mjs";
-import {maskStore} from "./mask_store.mjs";
-import {layerPeek} from "./layer_peek.mjs";
-import {SeamMask} from "./seam.mjs";
+import {maskStore,splitScheme,drawingScope,drawingScheme} from "./mask_store.mjs?rev=20261222";
+import {layerPeek} from "./layer_peek.mjs?rev=20261222";
+import {SeamMask} from "./seam.mjs?rev=20261222";
 import {createViewport} from "./viewport.mjs";
 
 const make=(w,h)=>Object.assign(document.createElement("canvas"),{width:w,height:h});
@@ -21,11 +21,6 @@ const css=`
 .ca-native .am-card small,.ca-native .am-aside small{display:block;color:#bbc8d9;font-size:12px}
 .ca-native .am-pane{min-width:0;outline:none}
 .ca-native .am-pane[hidden]{display:none}
-.ca-native .am-inspect{display:flex;gap:9px;align-items:center;min-width:0;flex:1;margin:0 10px;font-size:13px;white-space:nowrap;color:#bfcede}
-.ca-native .am-inspect b{padding:3px 8px;border:1px solid #4a596b;border-radius:5px;background:#252e3a;color:#e4eef9}
-.ca-native .am-inspect span{overflow:hidden;text-overflow:ellipsis}
-.ca-native.am-peeking .am-inspect b{color:#a0f6fb;border-color:#378e9a;background:#163b44}
-.ca-native.am-peeking .am-inspect span{color:#fff;font-weight:bold}
 .ca-native.am-peeking .am-pane canvas{outline:2px solid #61c5cd}
 .ca-native .am-pane canvas{height:clamp(245px,100vh - 336px,740px);cursor:crosshair}
 .ca-native .am-pane nav{margin:0 0 9px;gap:6px}
@@ -34,6 +29,8 @@ const css=`
 .ca-native .am-pane .am-erase-selection:enabled:hover{background:#2b566c}
 .ca-native .am-pane .am-opts{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:9px;padding:8px 10px;background:#202a36;border-radius:8px;border-left:3px solid var(--role)}
 .ca-native .am-opts label{display:flex;gap:5px;align-items:center}
+.ca-native .am-opts .am-overlap{color:#a6f1dc;cursor:pointer}
+.ca-native .am-overlap input{accent-color:var(--role);width:16px;height:16px}
 .ca-native .am-opts b{font-size:13px} .ca-native .am-opts input[type=range]{width:82px;accent-color:var(--role)}
 .ca-native .am-swatches{display:flex;gap:5px;align-items:center;flex-wrap:wrap;font:12px Consolas,monospace}
 .ca-native .am-swatches i{width:17px;height:17px;border-radius:4px;border:1px solid #ffffff66}
@@ -46,69 +43,128 @@ const css=`
 @media(max-width:950px){.ca-native .am-layout{display:block}.ca-native .am-aside{display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:9px}.ca-native .am-four .am-aside{grid-template-columns:repeat(4,minmax(0,1fr))}.ca-native .am-card canvas,.ca-native .am-four .am-card canvas{height:52px}.ca-native .am-aside>small{display:none}}
 `;
 
-export async function editLayers(node,api,helpers,startSmart=false){
-  const {panel,element,button,bounds,pack,source,value,widget,set,find,image,fileURL,presets,syncPalette}=helpers;
-  const id=value(source(node),"image");
-  if(!id)throw Error("请先连接 01 并选择原图。");
-  const img=await image(fileURL(api,id)),w=img.width,h=img.height;
+function createLayers(w,h,type,readOnly){
+  if(readOnly)return roles.map((_,index)=>new MaskLayer(w,h,index));
+  if(type==="AtelierLayerBrush")return [
+    new MaskLayer(w,h,0,"红色 · 提取范围","沿布料外缘选取。包含薄纱和刺绣，选区外透明。"),
+    new MaskLayer(w,h,1,"橙色 · 加厚","只在红区内生效。标出要保留原色的实线、刺绣和厚边。"),
+    new MaskLayer(w,h,2,"绿色 · 排除","排除饰物或穿过布料的物体。与红橙重叠时优先排除。")
+  ];
+  const singleClass={edit:RedMask,skin:OrangeMask,ref:GreenMask}[standalone[type]];
+  return singleClass?[new singleClass(w,h)]:[new RedMask(w,h),new OrangeMask(w,h),new GreenMask(w,h)];
+}
+
+// Both dialogs use the applied B02 record. Other workflows can have different
+// selections for the same image, so the store is only used to verify its key.
+async function loadLayerData(node,api,{value,find,image,presets},id,img,readOnly=false){
+  const {width:w,height:h}=img;
   if(w*h>25000000)throw Error("请使用 2500 万像素以内的立绘。");
-  const single=standalone[node.type],scope=scopeFor(node.type);
-  let store;
-  try{store=await maskStore(api,id,false,scope)}catch(e){console.warn(e.message)}
-  const paletteNode=!single&&find(node,"Palette"),guide=!single&&find(node,"RedGuide");
-  const singleClass={edit:RedMask,skin:OrangeMask,ref:GreenMask};
-  const layers=single?[new singleClass[single](w,h)]:[new RedMask(w,h),new OrangeMask(w,h),new GreenMask(w,h)];
-  const [red,orange,green]=roles.map(role=>layers.find(l=>l.role===role));
+  const single=standalone[node.type];
   const scheme=value(node,"方案"),raw=value(node,"笔迹");
+  const split=scheme===splitScheme;
+  const previous=scheme===drawingScheme(scheme)&&raw?JSON.parse(raw):null;
+  let store;
+  if(!readOnly||previous?.key){
+    try{store=await maskStore(api,id,false,drawingScope(scheme,scopeFor(node.type)))}catch(e){console.warn(e.message)}
+  }
   let base=presets[scheme]||"",src,ink,record;
   if(base&&id==="Atelier_character.png"){
     const file=base==="soft"?"tie":base;
     src=new URL("./presets/"+file+".png",import.meta.url).href;
     ink=new URL("./presets/"+file+"-ink.png",import.meta.url).href;
-  }else if(scheme==="自己画选区"&&raw){
-    const previous=JSON.parse(raw);
-    if(previous.id===id&&(!previous.key||!store||previous.key===store.key)){
-      record=previous;base=previous.base||"";src="data:image/png;base64,"+previous.m;
-      if(previous.ink)ink="data:image/png;base64,"+previous.ink;
-    }
+  }else if(previous&&previous.id===id&&previous.m&&(!previous.key||!store||previous.key===store.key)){
+    record=previous;base=previous.base||"";src="data:image/png;base64,"+previous.m;
+    if(previous.ink)ink="data:image/png;base64,"+previous.ink;
   }else base="";
+  if(readOnly&&!src)throw Error("当前原图没有匹配的 B02 蒙版，请先应用选区。");
+  const layers=split?[new MaskLayer(w,h,0,"红色 · 重绘范围","先画完整范围。仅红色覆盖的部分由模型补画皮肤。"),
+    new MaskLayer(w,h,2,"绿色 · 保护区","绿色覆盖处保留原图。已有皮肤可作为模型的周围参考。")]:createLayers(w,h,node.type,readOnly);
+  const [red,orange,green]=roles.map(role=>layers.find(l=>l.role===role));
+  if(split&&find(node,"ClothStage")){
+    red.hint="圈选允许修改的衣料范围。03 节点可选择只画蓝带，或重画整个有效红区。";
+    green.hint="绿色始终保护原图，不改变衣物颜色。";
+  }
   if(src){
     const loaded=await image(src);
     if(loaded.width!==w||loaded.height!==h)throw Error("记录尺寸不匹配，请重新选择图片。");
     const raster=ctx(make(w,h));raster.drawImage(loaded,0,0);
     const pixels=raster.getImageData(0,0,w,h).data;
     for(const layer of layers)layer.load(pixels,record?.version);
-    if(red&&ink)ctx(red.ink).drawImage(await image(ink),0,0);
+    if(red?.ink&&ink)ctx(red.ink).drawImage(await image(ink),0,0);
   }
-  if(green){
-    const saved=single?record?.skinMatch?.source==="saved":value(paletteNode,"来源")==="使用保存值";
-    green.source=saved?"saved":record?.skinMatch?.source==="auto"?"auto":"manual";
-    green.tones=saved?(value(paletteNode,"保存值")||record?.skinMatch?.tones||""):"";
-  }
+  if(green)green.allowOverlap=!split&&!single&&record?.allowGreenOverlap===true;
   // Keep old snapshots that still use an external band node on their old path.
-  const hasSeam=!single&&node.outputs?.some(o=>o.name==="衔接区")&&!find(node,"BoundaryBand");
+  const hasSeam=split||(!single&&node.outputs?.some(o=>o.name==="衔接区")&&!find(node,"BoundaryBand"));
   const manual=hasSeam&&record?.seam?.mask?await image("data:image/png;base64,"+record.seam.mask):null;
   if(manual&&(manual.width!==w||manual.height!==h))throw Error("衔接区和原图尺寸不匹配。");
-  const ui=panel(single?layers[0].title:"分层蒙版"),{d,head,foot,msg}=ui;
-  ui.bar.remove();ui.cv.remove();element(d,"style",css);
-  const persistence=element(head,"small");head.querySelector("button").before(persistence);
-  persistence.textContent=store?"按原图保存":"请另存工作流";
-  const layout=element(d,"div");layout.className="am-layout";d.append(foot);
-  const aside=element(layout,"aside");aside.className="am-aside";
-  let active,peek,mode="画笔",overlay=true,tip,stroke,pixels,timer,dirty=false,revision=0,finished=false;
+  let pixels;
   const original=()=>{
     if(!pixels){const c=ctx(make(w,h));c.drawImage(img,0,0);pixels=c.getImageData(0,0,w,h).data}
     return pixels;
   };
   const seam=hasSeam?new SeamMask(w,h,red,orange,green,original,record?.seam):null;
   if(seam){
-    layout.classList.add("am-four");
     if(manual)ctx(seam.mask).drawImage(manual,0,0);
-    layers.push(seam);
+    if(split){
+      seam.title="蓝色 · 衣缘衔接";
+      seam.hint="在红区内沿衣缘画一条连续的带，给折边和接触阴影留出空间。";
+      if(find(node,"SkinReference")){
+        green.title="绿色 · 皮肤参考与保护";
+        green.hint="涂在重绘区附近、光照相似的原图皮肤上，避开衣料和高光。绿色保留原像素。";
+      }
+      layers.splice(1,0,seam);
+    }else layers.push(seam);
   }
+  return {layers,store,red,orange,green,seam,original,record,scheme,base,src};
+}
+
+export function comparisonPeek({d,head},node,api,helpers,{id,original,refresh}){
+  const {element,bounds,image,fileURL}=helpers;
+  return layerPeek({d,head,element,refresh,async loadLayers(){
+    const img=original||await image(fileURL(api,id));
+    const {layers,red,seam}=await loadLayerData(node,api,helpers,id,img,true);
+    if(seam){
+      red.box=bounds(red.mask);
+      seam.refreshSources();
+    }
+    // Release the seam's source pixels once its mask is ready.
+    return layers.map(({index,mask})=>({index,mask}));
+  }});
+}
+
+export async function editLayers(node,api,helpers,startSmart=false){
+  const {panel,element,button,bounds,pack,source,value,widget,set,find,image,fileURL,syncPalette}=helpers;
+  const id=value(source(node),"image");
+  if(!id)throw Error("请先连接 01 并选择原图。");
+  const img=await image(fileURL(api,id)),w=img.width,h=img.height;
+  const single=standalone[node.type];
+  const extraction=node.type==="AtelierLayerBrush";
+  const paletteNode=!single&&!extraction&&find(node,"Palette"),guide=!single&&!extraction&&find(node,"RedGuide");
+  const dataSource=await loadLayerData(node,api,helpers,id,img);
+  const {layers,red,orange,green,seam,original,record,scheme,base,src}=dataSource;
+  const split=scheme===splitScheme,scope=drawingScope(scheme,scopeFor(node.type));
+  const cloth=split&&find(node,"ClothStage"),skin=split&&find(node,"SkinStage");
+  const whole=cloth&&value(cloth,"衣物范围")==="整个有效红区";
+  const stageTip=cloth?(whole?"整片衣物 · 改红区，蓝色仅引导轮廓，绿色保护原图":"衣缘 · 只改红蓝交叠部分，绿色保护原图"):
+    skin?"皮肤 · 红区补皮肤，蓝带留给衣物，绿色参考并保护":"";
+  let {store}=dataSource;
+  if(green&&!extraction&&!split){
+    const saved=single?record?.skinMatch?.source==="saved":value(paletteNode,"来源")==="使用保存值";
+    if(!single)green.hint="默认保护绿色。开启后只重绘红橙覆盖处，肤色仍取自原图或记忆色卡。";
+    green.source=saved?"saved":record?.skinMatch?.source==="auto"?"auto":"manual";
+    green.tones=saved?(value(paletteNode,"保存值")||record?.skinMatch?.tones||""):"";
+  }
+  const ui=panel(split?"B02 · 红蓝分区":extraction?"B02 · 提取选区":single?layers[0].title:"分层蒙版"),{d,head,foot,msg}=ui;
+  ui.bar.remove();ui.cv.remove();element(d,"style",css);
+  const persistence=element(head,"small");head.querySelector("button").before(persistence);
+  persistence.textContent=store?"按原图保存":"请另存工作流";
+  const layout=element(d,"div");layout.className="am-layout";d.append(foot);
+  const aside=element(layout,"aside");aside.className="am-aside";
+  let active,peek,mode="画笔",overlay=true,tip,stroke,timer,dirty=false,revision=0,finished=false;
+  if(layers.length===4)layout.classList.add("am-four");
   const settings={};
   const combinedBox=()=>{
-    const boxes=layers.filter(l=>single||l===red||l===orange).map(l=>l.box).filter(Boolean);
+    const boxes=layers.filter(l=>single||l===red||(!extraction&&l===orange)).map(l=>l.box).filter(Boolean);
     if(!boxes.length)return green?.box;
     const x=Math.min(...boxes.map(v=>v[0])),y=Math.min(...boxes.map(v=>v[1]));
     return [x,y,Math.max(...boxes.map(v=>v[0]+v[2]))-x,Math.max(...boxes.map(v=>v[1]+v[3]))-y];
@@ -117,9 +173,10 @@ export async function editLayers(node,api,helpers,startSmart=false){
     const box=combinedBox();
     const saved=green?.source==="saved";
     const skinMatch={source:green?.source||"manual",...(saved?{tones:green.tones}:{})};
-    return {version:2,id,base:red?.task(base)||"",box:box||[0,0,w,h],
+    return {version:2,id,base:red?.task?.(base)||"",box:box||[0,0,w,h],
       m:pack(roles.map(k=>layers.find(l=>l.role===k)?.mask||null),w,h),
-      ink:red&&bounds(red.ink)?red.ink.toDataURL().split(",")[1]:"",skinMatch,
+      ink:red?.ink&&bounds(red.ink)?red.ink.toDataURL().split(",")[1]:"",...(!extraction&&!split?{skinMatch}:{}),
+      ...(green?.allowOverlap?{allowGreenOverlap:true}:{}),
       ...(seam?{seam:seam.serialize()}:{})};
   }
   async function draft(){
@@ -150,15 +207,23 @@ export async function editLayers(node,api,helpers,startSmart=false){
     g.save();g.translate((thumb.width-a*scale)/2,(thumb.height-b*scale)/2);g.scale(scale,scale);g.translate(-x,-y);
     g.drawImage(img,0,0);l.draw(g);g.restore();
     l.caption.textContent=l.box?"已选取 · 独立编辑":l===green&&l.source==="saved"?"使用记忆色卡":"尚未选取";
+    if(l===green&&!single&&!extraction&&!split){
+      const source=l.source==="saved"?"记忆色卡":l.box?"已选取":"尚未选取";
+      l.caption.textContent=source+(green.allowOverlap?" · 重叠可重绘":" · 优先保护");
+    }
     if(l===seam){
+      if(split){
+        l.note.textContent=stageTip||(l.box?"C04b 描述衣料和接触阴影。第二遍只回贴红蓝重叠部分。":"不画蓝色时，整个有效红区补皮肤。");
+        return;
+      }
       l.caption.textContent=(l.manual?"手动":"自动")+" · "+(l.box?"已选取":"范围为空");
       l.note.textContent=(l.manual?"手动修整已保留。重算会替换手修，可撤销。":"自动跟随红橙选区。直接动笔可手修。")+
-        (l.box?" 仅在 C04b 开启时生效。":" 先在橙区外侧涂红色，并避开绿色。");
+        (l.box?" 仅在 C04b 开启时生效。":green.allowOverlap?" 先在橙区外侧涂红色。":" 先在橙区外侧涂红色，并避开绿色。");
       l.widthInput.value=l.width;l.fadeInput.value=l.fade;
     }
   }
   function updateTone(){
-    if(!green)return;
+    if(!green||extraction||split)return;
     green.swatches.replaceChildren();green.error="";
     try{green.text=green.measure(original())}
     catch(e){green.error=e.message;green.text=""}
@@ -169,8 +234,8 @@ export async function editLayers(node,api,helpers,startSmart=false){
       }
     }
     green.note.textContent=green.error||(green.text?
-      ({auto:"自动样本 · 可用画笔、橡皮或套索微调",saved:"使用记忆肤色 · 已有绿色仍保护",manual:"使用当前绿色区域的肤色"})[green.source]:
-      "可先手动选取，或点「智能肤色匹配」。绿色不能覆盖需要重绘的区域。");
+      ({auto:"自动样本 · 可用画笔、橡皮或套索微调",saved:"使用记忆肤色 · 编辑绿色后恢复原图取色",manual:"从原图的绿色选区取色"})[green.source]:
+      "可先手动选取，或点「智能肤色匹配」。");
     green.note.classList.toggle("am-error",!!green.error);
     green.remember.disabled=!green.text;
   }
@@ -186,7 +251,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
     }
     if(l===green)updateTone();
     l.refresh();schedule();
-    status(l.title+(l===seam?"  ·  只保留红区内、橙区外且未被绿色保护的部分":"  ·  已更新"));
+    status(l.title+(l===seam&&!split?"  ·  只保留红区内、橙区外且未被绿色保护的部分":"  ·  已更新"));
   }
   function autoReference(zoomToSample=true){
     if(green.picker.marked){
@@ -195,7 +260,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
     try{
       green.sample(original(),red,orange);
       changed(green);if(zoomToSample)green.ui.view.fit(green.box);
-      status("已避开红橙区域。请检查自动选中的颜色是否来自皮肤。");
+      status((green.allowOverlap?"已在原图取色。":"已避开红橙区域。")+"请检查自动选中的颜色是否来自皮肤。");
       return true;
     }catch(e){status(e.message,true);return false}
   }
@@ -210,12 +275,34 @@ export async function editLayers(node,api,helpers,startSmart=false){
     }
     active=l;tip=stroke=null;overlay=true;
     mode=l.mode;l.ui.d.focus({preventScroll:true});
-    status(single?"当前工作区独立保存":l===seam?"蓝色仅引导红区内的衔接细节 · 在 C04b 填写提示词":"仅编辑当前图层 · 运行优先级为绿色保护、橙色新皮肤、红色重绘");
+    status(extraction?"红色提取 · 橙色加厚 · 绿色排除":single?"当前工作区独立保存":
+      split?stageTip||"红色补皮肤 · 红蓝交叠画衣缘 · 绿色保护":
+      l===seam?"蓝色仅引导红区内的衔接细节 · 在 C04b 填写提示词":
+      green.allowOverlap?"绿区可被红橙覆盖 · 橙色优先 · 仅绿色处保留原图":"绿色优先保护 · 可在绿色层允许红橙重绘重叠处");
     if(view)l.viewport.restore(view);
     else l.refresh();
   }
   function buildOptions(l,opts){
+    if(extraction){
+      if(l===red)button(opts,"全选可见区域",()=>{
+        if(l.picker.marked)throw Error("请先采纳选区或重选。");
+        const mask=make(w,h),g=ctx(mask),rgba=g.createImageData(w,h),pixels=original();
+        // Select coverage once. Multiplying by a second copy would square alpha.
+        for(let i=3;i<pixels.length;i+=4)rgba.data[i]=pixels[i]?255:0;
+        g.putImageData(rgba,0,0);
+        l.applySelection({kind:"智能",mask,x:0,y:0,op:"replace"});
+        changed(l);
+        if(l.box)l.ui.view.fit(l.box);
+      });
+      element(opts,"small",l===red?"先画范围，再用 C03 调整透光程度。":l===orange?
+        "可选。保留原图 Alpha 模式下忽略橙色。":"可选。排除区不会被羽化扩回。");
+      return;
+    }
     if(l===seam){
+      if(split){
+          element(opts,"small","蓝色只在红色范围内生效。沿衣缘贴着皮肤的一侧画，避免中断或突然变宽。");
+        return;
+      }
       function numeric(text,v,min,max,step){
         const label=element(opts,"label",text);
         const input=element(label,"input");
@@ -234,6 +321,23 @@ export async function editLayers(node,api,helpers,startSmart=false){
       },"primary");
       element(opts,"small","修改数值后点重算 · 只用红色在橙区外的部分");
     }else if(l===green){
+      if(split){
+        element(opts,"small",find(node,"SkinReference")?
+          "第一遍采样参考裁切框内的绿色特征。不打底、不校色。参考次数设为 0 时仅保护。":
+          "可选。绿色优先保护，保留原像素，不参与打底或校色。");
+        return;
+      }
+      if(!single){
+        const label=element(opts,"label");label.className="am-overlap";
+        const toggle=element(label,"input");
+        toggle.type="checkbox";toggle.checked=green.allowOverlap;
+        label.append("允许红橙重绘绿区");
+        toggle.onchange=()=>{
+          green.allowOverlap=toggle.checked;
+          changed(green);
+          status(toggle.checked?"红橙覆盖处参与生成，纯绿色仍受保护。":"已恢复绿色优先保护，红橙笔迹仍保留。");
+        };
+      }
       button(opts,"智能肤色匹配",()=>autoReference(),"primary");
       green.remember=button(opts,"记住肤色",()=>{
         if(!green.text)throw Error("请先取色。");
@@ -387,12 +491,14 @@ export async function editLayers(node,api,helpers,startSmart=false){
   layers.forEach(create);updateTone();
   const legend=element(aside,"small","点缩略图切换图层。滚轮缩放，空格拖动。画笔模式下右键擦除。");
   if(single)legend.textContent="单独输出当前蒙版，可接其他工作流。";
-  else peek=layerPeek({d,head,layers,current:()=>active,element});
+  else peek=layerPeek({d,head,layers,refresh:()=>{overlay=true;active.refresh()},element});
   select(layers[0]);
   for(const layer of layers)layer.tool("画笔");
   if(startSmart)active.tool("智能选区");
-  if(red)red.note.textContent=guide?"无参考色时自动跳过红区修正。取样与校色只参考颜色，暖色衣物可能误匹配。":"可画普通草图、领带及绳索。";
-  if(orange)orange.note.textContent="擦除当前层不会影响红色或绿色。";
+  if(red&&!extraction)red.note.textContent=split?stageTip||"先圈完整范围，再用蓝色标衣缘。C04 描述皮肤，C04b 描述衣缘。":guide?"无参考色时自动跳过红区修正。取样与校色只参考颜色，暖色衣物可能误匹配。":
+    single?"可画普通草图、领带及绳索。":"绿色层允许重绘时，红绿重叠处的肤色会轻度校正。明确要画皮肤时请涂橙色。";
+  if(orange&&!extraction)orange.note.textContent=single?"擦除当前层不会影响红色或绿色。":
+    "应用后可在 D 组「新皮肤打底」预览。智能模式自动识别已有皮肤，绿色只需选取可靠的肤色样本。";
   function undo(){
     if(active.picker.marked){active.picker.undo();return}
     active.undo();changed(active);
@@ -408,9 +514,10 @@ export async function editLayers(node,api,helpers,startSmart=false){
   button(foot,"应用到节点",async b=>{
     if(active.picker.marked)active.picker.take();
     if(id!==value(source(node),"image"))throw Error("底图已切换，请重新打开编辑器。");
-    if(!single&&!red.box&&!orange.box)throw Error("请至少画一块红色或橙色选区。");
+    if(extraction&&!red.box)throw Error("请用红色画出要提取的范围。");
+    if(!single&&!red.box&&!orange?.box)throw Error(split?"请先画红色重绘范围。":"请至少画一块红色或橙色选区。");
     if(green?.error){select(green);throw Error(green.error)}
-    if(orange?.box&&green&&!green.text){
+    if(!extraction&&orange?.box&&green&&!green.text){
       select(green);
       if(!autoReference(false))return;
       status("已自动取色，请检查绿色样本，再点「应用到节点」。");return;
@@ -418,14 +525,14 @@ export async function editLayers(node,api,helpers,startSmart=false){
     if(guide){
       for(const [key,el] of Object.entries(settings))set(guide,key,key==="模式"?el.value:+el.value);
     }
-    if(!dirty&&src&&scheme!=="自己画选区"){d.close();return}
+    if(!dirty&&src&&scheme!==drawingScheme(scheme)){d.close();return}
     let selected=data();
     finished=true;clearTimeout(timer);timer=null;b.disabled=true;layout.inert=true;
     try{
       store=store||await maskStore(api,id,false,scope);
       selected=await store.save(selected);
     }catch{alert("未能写入独立记录，已应用到节点。请另存工作流。")}
-    set(node,"笔迹",JSON.stringify(selected));set(node,"方案","自己画选区");
+    set(node,"笔迹",JSON.stringify(selected));set(node,"方案",drawingScheme(scheme));
     if(paletteNode)syncPalette(node,selected);
     d.close();
   },"primary");

@@ -86,42 +86,54 @@ export function edgeTracer(width,height,read){
 }
 
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
-export function magneticLasso(img,view,radius,changed){
+function imageEdges(img){
   const w=img.width,h=img.height;
   const scratch=document.createElement("canvas"),ctx=scratch.getContext("2d",{willReadFrequently:true});
-  const edges=edgeTracer(w,h,(x,y,width,height)=>{
+  return edgeTracer(w,h,(x,y,width,height)=>{
     scratch.width=width;scratch.height=height;
     ctx.drawImage(img,-x,-y);
     return ctx.getImageData(0,0,width,height).data;
   });
-  return vertexPath(img,view,changed,{edges,radius});
+}
+
+export function magneticLasso(img,view,radius,changed){
+  return vertexPath(img,view,changed,{edges:imageEdges(img),radius});
 }
 
 export function polygonLasso(img,view,changed){
   return vertexPath(img,view,changed,null);
 }
 
-// Both tools share closure, undo and rasterization. Polygon vertices come
-// exclusively from clicks; even the closing edge is a straight segment.
-function vertexPath(img,view,changed,magnet){
+// B03 saves only confirmed segments in source coordinates. Its crop limits
+// drawing, but the gradient tiles still read the original, unmarked image.
+export function openEdgePath(img,view,rect,changed,radius=null){
+  return vertexPath(img,view,changed,radius?{edges:imageEdges(img),radius}:null,rect);
+}
+
+function vertexPath(img,view,changed,magnet,openRect=null){
   const w=img.width,h=img.height;
+  const [left,top,width,height]=openRect||[0,0,w,h];
+  const inside=([x,y])=>x>=left&&x<=left+width&&y>=top&&y<=top+height;
   let pins=[],parts=[],ghost=[],cursor,down,origin,closed=false;
-  const clip=([x,y])=>[Math.max(0,Math.min(w,x)),Math.max(0,Math.min(h,y))];
+  const clip=([x,y])=>[Math.max(left,Math.min(left+width,x)),Math.max(top,Math.min(top+height,y))];
   // A strong edge can move the first anchor several pixels from the mouse.
   // Let users return to either the visible pin or the original click.
-  const nearStart=p=>pins.length>=3&&Math.min(distance(p,pins[0]),distance(p,origin))<=Math.min(16,10/view.scale);
+  const nearStart=p=>!openRect&&pins.length>=3&&Math.min(distance(p,pins[0]),distance(p,origin))<=Math.min(16,10/view.scale);
   const step=()=>Math.min(36,Math.max(4,22/view.scale));
   function canClose(){
-    if(pins.length<3)return false;
+    if(openRect||pins.length<3)return false;
     if(magnet)return true;
     const [[x,y],[a,b]]=pins;
     return pins.some(([u,v])=>Math.abs((a-x)*(v-y)-(b-y)*(u-x))>1e-6);
   }
   function segment(a,b,free){
-    return magnet&&!free?magnet.edges.trace(a,b,magnet.radius()):[b];
+    if(!magnet||free)return [b];
+    const path=magnet.edges.trace(a,b,magnet.radius());
+    return openRect?path.map(clip):path;
   }
   function preview(p,free){
     cursor=nearStart(p)?pins[0]:magnet&&!free?magnet.edges.snap(p,magnet.radius()):p;
+    if(openRect&&!inside(cursor))cursor=p;
     ghost=pins.length?segment(pins.at(-1),cursor,free):[];
   }
   function pin(){
@@ -156,18 +168,20 @@ function vertexPath(img,view,changed,magnet){
   }
   function follow(p,e,drag){
     if(closed||(!drag&&e.buttons))return false;
-    if(!drag&&(p[0]<0||p[0]>w||p[1]<0||p[1]>h)){
+    if(!drag&&!inside(p)){
       cursor=null;ghost=[];return true;
     }
     p=clip(p);preview(p,e.altKey);
     if(!magnet||!pins.length||nearStart(p))return true;
     const d=distance(pins.at(-1),p);
     // Hovering can follow a detected edge. In flat areas require a click or drag.
-    if(d>=step()&&(drag||(!e.altKey&&d<step()*2&&cursor!==p)))pin();
+    if(d>=step()&&(drag||(!openRect&&!e.altKey&&d<step()*2&&cursor!==p)))pin();
     return true;
   }
   return {
     clear,undo,close,
+    leave(){if(down)return false;cursor=null;ghost=[];return true},
+    get points(){return pins.length?[pins[0],...parts.flat()]:[]},
     get count(){return pins.length},
     get canClose(){return canClose()&&!closed},
     get closed(){return closed},
@@ -180,9 +194,9 @@ function vertexPath(img,view,changed,magnet){
     },
     start(p,e){
       if(e.button===2){undo();return}
-      if(closed||e.button!==0||p[0]<0||p[1]<0||p[0]>w||p[1]>h)return;
+      if(closed||e.button!==0||!inside(p))return;
       if(nearStart(p)){close(e.altKey);return}
-      if(!magnet&&pins.length===2&&distance(p,pins[0])<.65)return;
+      if(!openRect&&!magnet&&pins.length===2&&distance(p,pins[0])<.65)return;
       if(!pins.length)origin=p;
       down={free:e.altKey};preview(p,e.altKey);pin();
     },
@@ -208,7 +222,7 @@ function vertexPath(img,view,changed,magnet){
         g.lineWidth=1.7/k;g.strokeStyle=live?"#ffe69a":"#55f1ea";g.stroke();
       }
       if(pins.length){
-        if(!magnet&&pins.length>=2&&cursor&&!nearStart(cursor)){
+        if(!openRect&&!magnet&&pins.length>=2&&cursor&&!nearStart(cursor)){
           g.save();g.beginPath();g.moveTo(...cursor);g.lineTo(...pins[0]);
           g.setLineDash([5/k,5/k]);g.strokeStyle="#bcf4ff";g.lineWidth=1.25/k;g.stroke();g.restore();
         }
@@ -219,7 +233,7 @@ function vertexPath(img,view,changed,magnet){
         g.beginPath();g.arc(...p,r/k,0,Math.PI*2);
         g.fillStyle=color;g.fill();g.lineWidth=1.4/k;g.strokeStyle="#10202e";g.stroke();
       }
-      pins.forEach((p,i)=>dot(p,i?3:5,i?"#edffff":"#58eee9"));
+      pins.forEach((p,i)=>dot(p,i||openRect?3:5,i?"#edffff":"#58eee9"));
       if(cursor){
         g.beginPath();g.arc(...cursor,nearStart(cursor)?9/k:5/k,0,Math.PI*2);
         g.lineWidth=1.6/k;g.strokeStyle="#ffe69a";g.stroke();

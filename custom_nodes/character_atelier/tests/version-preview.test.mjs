@@ -1,6 +1,43 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {fitImage,zoomAt} from "../web/version_preview.mjs";
+import {fitImage,zoomAt,localPreview} from "../web/version_preview.mjs";
+
+test("raw reference must come from the same job, E06 file and local image link",async()=>{
+  const row={id:"run",workflowId:"portrait",created:101,images:[{name:"final.png"}]};
+  const node=(class_type,inputs)=>({class_type,inputs});
+  const nodes={
+    guide:node("PreviewImage",{images:["guide-source",0]}),
+    other:node("PreviewImage",{images:["decode",1]}),
+    local:node("PreviewImage",{images:["decode",0]}),
+    restore:node("AtelierRestore",{局部:["decode",0]}),
+    color:node("AtelierSkinMatch",{回贴前:["restore",0]}),
+    merge:node("AtelierComposite",{校色后:["color",0]}),
+    save:node("AtelierSave",{images:["merge",0]})
+  };
+  const preview=filename=>({images:[{type:"temp",filename}]});
+  const outputs={guide:preview("guide.png"),other:preview("other.png"),local:preview("local.png"),
+    save:{atelier_run:["run"],images:[{filename:"final.png",type:"output"}]}};
+  const history={job:{status:{completed:true},prompt:[1,"job",nodes],outputs}};
+  const api={
+    apiURL:path=>path,
+    fetchApi:async path=>{
+      if(path.startsWith("/jobs?")){
+        assert.equal(new URLSearchParams(path.split("?")[1]).get("workflow_id"),row.workflowId);
+        return {ok:true,json:async()=>({jobs:[{id:"newer",create_time:102},{id:"job",create_time:101}]})};
+      }
+      assert.equal(path,"/history/job");
+      return {ok:true,json:async()=>history};
+    }
+  };
+  assert.equal(await localPreview(api,row),"/view?type=temp&filename=local.png&subfolder=");
+  for(const change of [{id:"another"},{created:104},{images:[{name:"wrong.png"}]}]){
+    assert.equal(await localPreview(api,{...row,...change}),undefined);
+  }
+  delete outputs.local;
+  assert.equal(await localPreview(api,row),undefined);
+  delete history.job;
+  assert.equal(await localPreview(api,row),undefined);
+});
 
 test("a full portrait fits without distortion or clipping",()=>{
   const {k,x,y}=fitImage([900,600],[1500,2000]);

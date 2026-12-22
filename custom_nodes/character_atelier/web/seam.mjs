@@ -2,6 +2,35 @@ import {MaskLayer} from "./mask_layers.mjs";
 
 const ctx=c=>c.getContext("2d",{willReadFrequently:true});
 
+// Mirror B02's bridge_painted_edges for the blue preview without modifying
+// either raw drawing layer. Read the original anchors, never a repaired pixel.
+export function bridgePaintedEdges(red,orange,width,height){
+  const tags=new Uint8Array(red.length);
+  for(let i=0;i<tags.length;i++){
+    const value=Math.max(red[i],orange[i]);
+    tags[i]=!value?0:value<192?3:orange[i]?2:1;
+  }
+  const directions=[[1,0],[0,1],[1,1],[-1,1]];
+  for(let i=0;i<tags.length;i++){
+    if(tags[i]!==3)continue;
+    const x=i%width,y=Math.floor(i/width);
+    for(const [dx,dy] of directions){
+      const at=k=>{
+        const px=x+k*dx,py=y+k*dy;
+        return px<0||px>=width||py<0||py>=height?0:tags[py*width+px];
+      };
+      let left=1,right=1;
+      while(left<3&&at(-left)===3)left++;
+      while(right<3&&at(right)===3)right++;
+      const a=at(-left),b=at(right);
+      if(left+right<=4&&((a===1&&b===2)||(a===2&&b===1))){
+        if(orange[i])orange[i]=255;else red[i]=255;
+        break;
+      }
+    }
+  }
+}
+
 // Same 5x5 chamfer costs as cv2.DIST_L2 with maskSize=5 in B02.
 // Only the red selection plus the chosen search radius needs to be scanned.
 export function outerAlpha(width,height,allowed,skin,radius,fade){
@@ -35,7 +64,7 @@ export class SeamMask extends MaskLayer{
   constructor(w,h,red,orange,green,original,options={}){
     super(w,h,3,"蓝色 · 衔接区","只修改衔接引导，不扩大重绘范围。");
     Object.assign(this,{role:"seam",red,orange,green,original});
-    this.initialSettings={width:options.width??18,fade:options.fade??2,manual:!!options.mask};
+    this.initialSettings={width:options.width??18,fade:options.fade??2,manual:!orange||!!options.mask};
     Object.assign(this,this.initialSettings);
     this.size=10;
   }
@@ -54,13 +83,17 @@ export class SeamMask extends MaskLayer{
     const width=Math.min(w,Math.ceil(bx+bw+pad))-x,height=Math.min(h,Math.ceil(by+bh+pad))-y;
     const rgba=this.original();
     const read=layer=>ctx(layer.mask).getImageData(x,y,width,height).data;
-    const r=read(red),o=read(orange),g=read(green);
+    const r=read(red),o=orange&&read(orange),g=green.allowOverlap?null:read(green);
     const allowed=new Uint8Array(width*height),skin=new Uint8Array(width*height);
     for(let j=0,i=0;j<height;j++)for(let k=0;k<width;k++,i++){
       const a=rgba[4*((y+j)*w+x+k)+3],p=4*i+3;
-      if(!a||(a>=250&&g[p]))continue;
-      skin[i]=o[p];
-      if(!skin[i])allowed[i]=r[p];
+      if(!a||(g&&(!orange||a>=250)&&g[p]))continue;
+      if(o)skin[i]=o[p];
+      allowed[i]=r[p];
+    }
+    if(orange){
+      bridgePaintedEdges(allowed,skin,width,height);
+      for(let i=0;i<allowed.length;i++)if(skin[i])allowed[i]=0;
     }
     this.region={x,y,width,height,allowed,skin};
     if(this.manual){
@@ -82,7 +115,10 @@ export class SeamMask extends MaskLayer{
   clip(){
     const {x,y,width,height,allowed}=this.region;
     const g=ctx(this.mask),dst=g.getImageData(x,y,width,height);
-    for(let i=0;i<allowed.length;i++)dst.data[4*i+3]=Math.min(allowed[i],dst.data[4*i+3]);
+    for(let i=0;i<allowed.length;i++){
+      const p=4*i+3;
+      dst.data[p]=this.orange?Math.min(allowed[i],dst.data[p]):dst.data[p]>=128&&allowed[i]?255:0;
+    }
     g.clearRect(0,0,this.w,this.h);
     g.putImageData(dst,x,y);
   }

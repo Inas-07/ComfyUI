@@ -1,3 +1,44 @@
+export async function versionHistory(api,row){
+  const params=new URLSearchParams({status:"completed",workflow_id:row.workflowId,limit:20});
+  const list=await api.fetchApi("/jobs?"+params,{cache:"no-store"});
+  if(!list.ok)return;
+  const job=(await list.json()).jobs.find(j=>j.create_time===row.created);
+  if(!job)return;
+  const history=await api.fetchApi("/history/"+encodeURIComponent(job.id),{cache:"no-store"});
+  if(!history.ok)return;
+  const run=(await history.json())[job.id];
+  if(!run?.status?.completed)return;
+  const nodes=run.prompt[2],outputs=run.outputs;
+  const saved=Object.keys(outputs).find(id=>nodes[id]?.class_type==="AtelierSave"&&
+    outputs[id].atelier_run?.[0]===row.id&&outputs[id].images?.[0]?.filename===row.images[0].name);
+  if(saved)return {nodes,outputs,saved};
+}
+
+// Locate the preview fed by the same decoder as the saved image. Mask,
+// ControlNet and guide previews also use PreviewImage, often in the same job.
+export async function localPreview(api,row){
+  const history=await versionHistory(api,row);
+  if(!history)return;
+  const {nodes,outputs,saved}=history;
+  const upstream=(node,input)=>nodes[node?.inputs[input]?.[0]];
+  const composite=upstream(nodes[saved],"images");
+  if(composite?.class_type!=="AtelierComposite")return;
+  let step=upstream(composite,"校色后");
+  if(step?.class_type==="AtelierSkinMatch")step=upstream(step,"回贴前");
+  if(step?.class_type==="AtelierRedFinish")step=upstream(step,"待处理");
+  if(step?.class_type!=="AtelierRestore")return;
+  const source=step.inputs["局部"];
+  if(!Array.isArray(source))return;
+  for(const [id,node] of Object.entries(nodes)){
+    const link=node.inputs.images;
+    if(node.class_type!=="PreviewImage"||link?.[0]!==source[0]||link[1]!==source[1])continue;
+    const images=outputs[id]?.images;
+    if(images?.length!==1||images[0].type!=="temp")continue;
+    const {filename,subfolder=""}=images[0];
+    return api.apiURL("/view?"+new URLSearchParams({type:"temp",filename,subfolder}));
+  }
+}
+
 // Work in CSS pixels. Always zoom the actual output file, never a thumbnail.
 export function fitImage(view,image,crop){
   const [w,h]=view,[iw,ih]=image;
@@ -40,7 +81,7 @@ export function reviewImages({dialog,host,side,items,crop,el,action}){
     }
   }
   tool("全图","适应窗口",()=>fit("fit"));
-  if(crop)tool("重绘区","放大重绘区",()=>fit("crop"));
+  const cropButton=crop&&tool("重绘区","放大重绘区",()=>fit("crop"));
   tool("1:1","原始尺寸",()=>zoom(1));
   const zoomTools=el(bar,"div","av-zoom-tools");
   tool("−","缩小",()=>zoom(transform.k/1.25),zoomTools);
@@ -102,10 +143,11 @@ export function reviewImages({dialog,host,side,items,crop,el,action}){
     if(drag&&stage.hasPointerCapture(drag.id))stage.releasePointerCapture(drag.id);
     drag=null;stage.classList.remove("av-dragging");
   }
-  function select(i){
+  function select(i,reference){
     end();
     index=(i+count)%count;
-    const item=items[index];
+    const item=reference||items[index];
+    if(cropButton)cropButton.hidden=!!reference;
     if(thumbs){
       number.textContent=(index+1)+" / "+count;
       Array.from(thumbs.children).forEach((b,n)=>b.setAttribute("aria-pressed",String(n===index)));
@@ -113,10 +155,10 @@ export function reviewImages({dialog,host,side,items,crop,el,action}){
     }
     filename.textContent=item.name;filename.title=item.name;size.textContent="";
     for(const b of tools)b.disabled=true;
-    ratio.textContent="—";notice.textContent="载入成品中…";notice.hidden=false;
+    ratio.textContent="—";notice.textContent="载入图片中…";notice.hidden=false;
     photo?.remove();
     const image=photo=el(stage,"img");
-    image.alt="第 "+(index+1)+" 张成品";image.draggable=false;image.hidden=true;
+    image.alt=reference?item.name:"第 "+(index+1)+" 张成品";image.draggable=false;image.hidden=true;
     image.onload=()=>{
       if(photo!==image||!dialog.open)return;
       const w=image.naturalWidth,h=image.naturalHeight;
@@ -130,8 +172,8 @@ export function reviewImages({dialog,host,side,items,crop,el,action}){
     };
     image.onerror=()=>{
       if(photo!==image||!dialog.open)return;
-      notice.textContent="成品载入失败　";
-      action(notice,"重新载入",()=>select(index));
+      notice.textContent=reference?"局部原图已失效或载入失败　":"成品载入失败　";
+      action(notice,"重新载入",()=>select(index,reference));
       notice.hidden=false;
     };
     image.src=item.url;
@@ -177,4 +219,19 @@ export function reviewImages({dialog,host,side,items,crop,el,action}){
   });
   dialog.addEventListener("close",()=>{observer.disconnect();end();photo=null},{once:true});
   select(0);
+  return {addReference(url){
+    const ref={url,name:"同轮局部原图 · 未校色、未回贴"};
+    const note=el(caption,"small","av-muted","局部原图仅供对照，留档和续修使用 E06 最终成品。");
+    note.hidden=true;
+    let showRaw=false,previousMode;
+    const toggle=action(bar,"查看局部原图",()=>{
+      showRaw=!showRaw;
+      if(showRaw)previousMode=mode;
+      mode=showRaw?"fit":previousMode==="crop"?"crop":"fit";
+      toggle.textContent=showRaw?"返回 E06 成品":"查看局部原图";
+      note.hidden=!showRaw;
+      select(0,showRaw?ref:null);
+    });
+    expand.before(toggle);
+  }};
 }

@@ -35,7 +35,7 @@ function surface(w,h){
   return canvas.getContext("2d",{willReadFrequently:true});
 }
 
-// Cache the projected masks only for the lifetime of the shortcut. Moving the
+// Cache the projected masks only while the overlay is enabled. Moving the
 // cursor reuses the result. Brush samples in the same frame share one update.
 function liveOverlay(w,h,layers){
   const scratch=surface(w,h),screen=surface(w,h);
@@ -93,42 +93,64 @@ function liveOverlay(w,h,layers){
   return {w,h,invalidate,draw};
 }
 
-export function layerPeek({d,head,layers,current,element}){
+export function layerPeek({d,head,layers,loadLayers,refresh,element}){
+  element(d,"style",`
+.ca-native .am-inspect{display:flex;gap:9px;align-items:center;min-width:0;flex:1;margin:0 10px;font-size:13px;white-space:nowrap;color:#bfcede}
+.ca-native .am-inspect b{padding:3px 8px;border:1px solid #4a596b;border-radius:5px;background:#252e3a;color:#e4eef9}
+.ca-native .am-inspect span{overflow:hidden;text-overflow:ellipsis}
+.ca-native.am-peeking .am-inspect b{color:#a0f6fb;border-color:#378e9a;background:#163b44}
+.ca-native.am-peeking .am-inspect span{color:#fff;font-weight:bold}`);
   const banner=element(head,"div");banner.className="am-inspect";
   head.querySelector("strong").after(banner);
   element(banner,"b","Ctrl + 反引号");
-  const hint=element(banner,"span","按住叠加编辑（Esc 下方的键）");
-  let active=false,view=null;
+  const idle=loadLayers?"切换 B02 蒙版（Esc 下方的键）":"切换叠加编辑（Esc 下方的键）";
+  const hint=element(banner,"span",idle);
+  let active=false,loading=false,views=[];
   const shortcut=e=>e.code==="Backquote"||e.key==="`";
-  function setActive(next){
+  async function setActive(next){
     if(active===next)return;
     active=next;
-    if(!active)view=null;
+    if(!active)views=[];
     d.classList.toggle("am-peeking",active);
-    hint.textContent=active?"叠加编辑 · 只修改当前层":"按住叠加编辑（Esc 下方的键）";
-    if(d.open)current().refresh();
+    // E06 only needs a read-only snapshot, decoded on first use.
+    if(active&&!layers){
+      hint.textContent="正在读取 B02 蒙版…";
+      if(loading)return;
+      loading=true;
+      try{layers=await loadLayers()}
+      catch(error){
+        if(!active||!d.open)return;
+        active=false;
+        d.classList.remove("am-peeking");
+        hint.textContent=error instanceof SyntaxError||error instanceof DOMException?
+          "B02 蒙版读取失败，请检查选区。":error.message;
+        return;
+      }finally{loading=false}
+      if(!active||!d.open)return;
+    }
+    hint.textContent=!active?idle:loadLayers?"B02 蒙版 · 再按一次隐藏":"叠加编辑 · 只修改当前层 · 再按一次返回本层";
+    if(d.open)refresh();
   }
-  const clean=new AbortController(),opts={capture:true,signal:clean.signal};
-  window.addEventListener("keydown",e=>{
+  function toggle(e){
     if(!d.open||!shortcut(e)||!e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
     e.preventDefault();e.stopPropagation();
-    if(!e.repeat)setActive(true);
-  },opts);
-  window.addEventListener("keyup",e=>{
-    if(active&&(shortcut(e)||e.key==="Control"||!e.ctrlKey))setActive(false);
-  },opts);
-  const release=()=>setActive(false);
-  // Focus changes between tools inside the dialog must keep the overlay on.
-  window.addEventListener("blur",release,{signal:clean.signal});
-  document.addEventListener("visibilitychange",release,opts);
-  d.addEventListener("close",()=>{clean.abort();release()},{once:true});
+    if(!e.repeat)setActive(!active);
+  }
+  window.addEventListener("keydown",toggle,true);
+  d.addEventListener("close",()=>{
+    window.removeEventListener("keydown",toggle,true);
+    setActive(false);
+  },{once:true});
   return {
     get active(){return active},
-    invalidate(layer,segment){view?.invalidate(layer,segment)},
-    draw(g,omit){
+    invalidate(layer,segment){for(const view of views)view.invalidate(layer,segment)},
+    draw(g,omit,side=0){
+      if(!active||!layers)return;
       const {width,height}=g.canvas;
-      if(!view||width!==view.w||height!==view.h)view=liveOverlay(width,height,layers);
-      view.draw(g,omit);
+      // In paired comparisons each clipped half has a different translation.
+      const view=views[side];
+      if(!view||width!==view.w||height!==view.h)views[side]=liveOverlay(width,height,layers);
+      views[side].draw(g,omit);
     }
   };
 }

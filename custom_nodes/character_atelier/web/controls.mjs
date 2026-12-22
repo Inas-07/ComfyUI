@@ -1,15 +1,18 @@
 import {validTones,memoryKey} from "./skin_match.mjs";
 import {smartPicker,preview,png} from "./selection.mjs";
 import {captionControls,encodeOptions} from "./caption.mjs?prompts=3";
-import {AUTO_SETTINGS} from "./sampling_settings.mjs";
-import {maskStore,restoreMask} from "./mask_store.mjs";
+import {captionHistory,validCaption} from "./caption_history.mjs";
+import {AUTO_SETTINGS,skinPreviewJob} from "./sampling_settings.mjs?rev=20261222";
+import {maskStore,restoreMask,drawingScheme} from "./mask_store.mjs?rev=20261222";
 import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
-import {exchangeControls,seedControls} from "./exchange.mjs";
-import {archiveCurrent,service} from "./versions.mjs";
-import {registerInputImage} from "./handoff_inputs.mjs";
+import {exchangeControls,seedControls,transferResult,receiveResult} from "./exchange.mjs?rev=20261222.2";
+import {archiveCurrent,service,stageOf} from "./versions.mjs?rev=20261222.2";
+import {restoreResults,clearRestored} from "./last_result.mjs?rev=20261222.2";
+import {registerInputImage,brushTypes,keepAlpha} from "./handoff_inputs.mjs";
 import {createViewport} from "./viewport.mjs";
-import {editLayers} from "./layer_panel.mjs?view=2";
+import {editLayers,comparisonPeek} from "./layer_panel.mjs?rev=20261222.5";
 import {standalone,stamp,scopeFor} from "./mask_layers.mjs";
+import {editStageEdges} from "./stage_edges.mjs?rev=20261222.4";
 
 const widget=(n,k)=>n?.widgets?.find(w=>w.name===k);
 const value=(n,k)=>widget(n,k)?.value;
@@ -33,6 +36,8 @@ function syncPalette(brush,record){
   n.caTone="";
 }
 function selectedModel(node){
+  const stage=find(node,"StageModel");
+  if(stage)return value(stage,"模型");
   const field=(n,key)=>{
     const slot=n?.inputs?.findIndex(i=>i.name===key);
     return slot>=0?n.getInputNode(slot):null;
@@ -301,11 +306,20 @@ async function paint(node,api,auto=false){
 
 const files={arm:"Skin_LeftSleeve.png",leg:"Skin_RightLeg.png",wrap:"Cord_Wrap.png",badge:"Sapphire.png",tie:"Tie_Satin_Clean.png",soft:"Tie_Soft_Clean.png"};
 const keyOf=n=>presets[value(n,"方案")]||"custom";
-async function visual(node,api){
-  const brush=find(node,"Brush"),id=value(source(brush),"image");
-  const job=keyOf(brush),stored=node.caOutput;
+export function restorePreviews(graph,app,api){
+  const save=graph?._nodes?.find(n=>n.type==="AtelierSave");
+  const brush=save&&find(save,"Brush");
+  if(brush)restoreResults(save,app,api,widget(source(brush),"image"));
+}
+async function visual(node,api,app){
+  const layering=node.type==="AtelierLayerSave";
+  const brush=find(node,layering?"LayerBrush":"Brush"),input=widget(source(brush),"image"),id=input?.value;
+  const previous=!layering&&!node.caOutput&&await restoreResults(node,app,api,input);
+  if(input?.value!==id||!node.graph?._nodes.includes(node))return;
+  const job=keyOf(brush),stored=node.caOutput||previous,run=node.caRun||stored?.run;
   const labels=[["原图",fileURL(api,id)]];
-  if(stored)labels.push(["上次运行的成品",fileURL(api,stored.filename,stored.type,stored.subfolder)]);
+  if(stored)labels.push([stored.archived?"已留档成品 · "+stored.filename:"上次运行的成品",
+    stored.url||fileURL(api,stored.filename,stored.type,stored.subfolder)]);
   if(files[job]&&id==="Atelier_character.png"){
     labels.push(["示例成品",fileURL(api,files[job],"output","Character_Atelier")]);
     const dir="Character_Atelier/model_comparison";
@@ -316,34 +330,51 @@ async function visual(node,api){
     }
   }
   if(labels.length<2)throw Error("请先运行一次生成成品。");
-  const ui=panel("原图与成品 · 运行前可查看随附示例的历史对照"),{bar,msg,foot,d,cv}=ui;
+  const ui=panel(layering?"原图与独立图层 · 棋盘格表示透明背景":"原图与成品 · 运行前可查看随附示例的历史对照"),{bar,msg,foot,d,cv}=ui;
   function menu(index){
     const m=element(bar,"select");labels.forEach(([label],i)=>m.add(new Option(label,i)));
     m.value=index;m.onchange=load;return m
   }
-  const left=menu(0),right=menu(1);let pair=false,split=.5,images=[],refresh,rev=0;
+  const left=menu(0),right=menu(1);let pair=false,split=.5,images=[],refresh,peek,rev=0;
   const boxes={arm:[1226,665,218,275],leg:[906,815,415,1220],wrap:[920,510,555,350],tie:[1136,315,240,366],badge:[1329,395,164,184]};
   function focus(){
-    if(job==="custom"&&value(brush,"方案")==="自己画选区"){
-      const raw=value(brush,"笔迹");if(raw)return JSON.parse(raw).box
+    if(job==="custom"&&value(brush,"方案")===drawingScheme(value(brush,"方案"))){
+      const raw=value(brush,"笔迹");
+      if(raw)try{
+        const record=JSON.parse(raw);
+        if(record.id===id&&Array.isArray(record.box))return record.box;
+      }catch{return}
     }
     return boxes[job==="soft"?"tie":job]
   }
   async function load(){
     const token=++rev;
     try{
-      const list=await Promise.all([left,right].map(m=>image(labels[m.value][1])));
-      if(token!==rev)return;
+      const picks=[left.value,right.value];
+      const list=await Promise.all(picks.map(i=>image(labels[i][1])));
+      if(token!==rev||!d.open)return;
       if(list[0].width!==list[1].width||list[0].height!==list[1].height)throw Error();
       images=list;
       msg.textContent="拖动分界线 · 空格平移 · 滚轮缩放";
-      if(!refresh)refresh=viewport(ui,list[0].width,list[0].height,(g,k,x)=>{
-        const line=(cv.width*(pair?.5:split)-x)/k;
-        images.forEach((im,i)=>{g.save();g.beginPath();
-          g.rect(i?line:-x/k,-100000,i?cv.width/k:line+x/k,200000);g.clip();
-          g.drawImage(im,pair?(i?1:-1)*cv.width/(4*k):0,0);g.restore()});
-        g.fillStyle="#e4d9ff";g.fillRect(line,-100000,2/k,200000)
-      },focus);
+      if(!refresh){
+        refresh=viewport(ui,list[0].width,list[0].height,(g,k,x)=>{
+          const line=(cv.width*(pair?.5:split)-x)/k;
+          images.forEach((im,i)=>{
+            g.save();g.beginPath();
+            g.rect(i?line:-x/k,-100000,i?cv.width/k:line+x/k,200000);g.clip();
+            if(pair)g.translate((i?1:-1)*cv.width/(4*k),0);
+            g.drawImage(im,0,0);
+            if(pair)peek?.draw(g,null,i);
+            g.restore();
+          });
+          if(!pair)peek?.draw(g);
+          g.fillStyle="#e4d9ff";g.fillRect(line,-100000,2/k,200000)
+        },focus);
+        if(!layering){
+          const original=list[picks.indexOf("0")];
+          peek=comparisonPeek(ui,brush,api,{element,bounds,value,find,image,fileURL,presets},{id,original,refresh});
+        }
+      }
       refresh()
     }catch{msg.textContent="图片缺失或尺寸不匹配，请重新选图或运行工作流。"}
   }
@@ -352,15 +383,25 @@ async function visual(node,api){
   button(foot,"保存右图",()=>{const a=document.createElement("a");a.href=labels[right.value][1];a.download="Atelier.png";a.click()});
   button(foot,"用右图继续改",async()=>{
     if(!images.length||!msg.textContent.startsWith("拖动"))return;
-    if(!confirm("把右图设为新原图并清空笔迹和提示词？已保存的成品不受影响。"))return;
+    const stage=stageOf(node);
+    if(stage&&right.value==="0"){d.close();await paint(brush,api);return}
+    if(!confirm(stage?"在 "+stage+" 用右图继续修改？带入该成品生成时的蒙版和手绘边缘，保留当前提示词。":
+      layering?"把右图设为原图并重新选择范围？续修图层时保留已有 Alpha。":"把右图设为新原图并清空笔迹和提示词？已保存的成品不受影响。"))return;
     let name;
-    if(stored&&node.caRun&&right.value==="1"){
-      const row=await archiveCurrent(api,node);
+    if(stored&&run&&right.value==="1"){
+      const row=await archiveCurrent(api,node,run);
       if(!row)return;
       const index=row.images.findIndex(im=>im.name===stored.filename);
       if(index<0)throw Error("未找到对应版本中的图片，请从版本树选择。");
+      if(stage){
+        const carry=await transferResult(api,row,index,stage);
+        if(!carry.record)throw Error("该版本没有分步蒙版，请从版本树选择对应的分步成品。");
+        receiveResult(node,brush,carry,{widget,set,source});
+        d.close();await paint(brush,api);return;
+      }
       name=await service(api,"transfer",{id:row.id,index});
     }else{
+      if(stage)throw Error("找不到右图对应的版本，已保留当前蒙版。请从版本树选择成品续修。");
       const r=await fetch(labels[right.value][1]);if(!r.ok)throw Error("未找到右图。");
       const data=new FormData();data.append("image",await r.blob(),"Atelier_"+crypto.randomUUID()+".png");
       data.append("type","input");const u=await api.fetchApi("/upload/image",{method:"POST",body:data});
@@ -369,7 +410,8 @@ async function visual(node,api){
     }
     const src=source(brush);
     registerInputImage(widget(src,"image"),name);
-    set(src,"image",name);set(brush,"笔迹","");set(brush,"方案","自己画选区");
+    set(src,"image",name);set(brush,"笔迹","");set(brush,"方案",drawingScheme(value(brush,"方案")));
+    if(layering&&right.value==="1")set(find(node,"ExtractLayer"),"提取方式",keepAlpha);
     const p=find(node,"Prompt"),t=find(node,"Palette"),s=find(node,"Settings");
     set(p,"目标描述","");set(p,"额外排除","");set(p,"内容","跟随示例");set(p,"使用方式","自动识别中英文");
     set(s,"肤色模式",AUTO_SETTINGS);set(s,"修改幅度",0);set(s,"先淡化旧部件",AUTO_SETTINGS);
@@ -390,7 +432,8 @@ async function reversePrompt(node,api){
   const ref=element(bar,"input");ref.type="file";ref.accept="image/*";ref.style.display="none";
   const active=find(node,"Brush")||find(node,"FoldCanvas");
   const id=active&&value(source(active),"image");
-  const original=button(bar,"当前立绘",()=>load(fileURL(api,id),"当前立绘"));
+  const history=captionHistory(node,api.user);
+  const original=button(bar,"当前立绘",()=>load());
   button(bar,"选择参考图",()=>ref.click());
   function menu(label,opts){
     const v=element(bar,"select");v.setAttribute("aria-label",label);
@@ -403,7 +446,9 @@ async function reversePrompt(node,api){
   answer.placeholder="反推结果可编辑，确认后写入"+(local?" C04b 局部描述。":" C04 目标描述。");
   answer.setAttribute("aria-label","反推结果");
   d.append(foot);
-  let img,rect,drag,busy=false,seq=0;
+  let img,picture,rect,drag,busy=false,seq=0;
+  ui.initialView=()=>img&&[0,0,img.width,img.height];
+  msg.style.overflowWrap="anywhere";
   const hint="滚轮围绕鼠标缩放 · 空格拖动或中键平移 · 拖框后可移动、拉边或拖角";
   // Store the rectangle in source pixels. Only the view transform changes on zoom.
   const draw=viewport(ui,0,0,(g,k,x,y)=>{
@@ -486,35 +531,65 @@ async function reversePrompt(node,api){
     ui.view.local.disabled=clear.disabled=!rect||busy;
     original.disabled=v||!id;run.disabled=v||!img;answer.disabled=v;
   }
-  async function load(url,name){
+  async function decode(blob){
+    const url=URL.createObjectURL(blob);
+    try{
+      const next=await image(url);
+      if(next.width*next.height>25000000)throw Error("参考图过大");
+      return next;
+    }finally{URL.revokeObjectURL(url)}
+  }
+  async function previousCaption(){
+    const saved=await history.read();
+    if(!saved)return;
+    try{
+      const next=await decode(saved.blob);
+      if(validCaption(saved,next.width,next.height))return {...saved,img:next};
+    }catch(error){console.warn("无法恢复上次反推的图片",error)}
+  }
+  async function load({file,restore=false}={}){
     const token=++seq;
     lock(true);
     try{
-      const next=await image(url);
-      if(next.width*next.height>25000000)throw Error("请使用 2500 万像素以内的参考图。");
+      const saved=restore?await previousCaption():null;
       if(token!==seq||!d.open)return;
-      img=next;rect=drag=null;answer.value="";cv.setAttribute("aria-label",name);
+      const name=saved?.name||file?.name||id;
+      let blob=saved?.blob||file;
+      if(!blob){
+        if(!id){msg.textContent="请选择一张本地参考图。";return}
+        const res=await api.fetchApi("/view?"+new URLSearchParams({filename:id,type:"input"}),{cache:"no-store"});
+        if(!res.ok)throw Error("无法读取当前立绘");
+        blob=await res.blob();
+      }
+      const next=saved?.img||await decode(blob);
+      if(token!==seq||!d.open)return;
+      img=next;picture={blob,name};drag=null;
+      rect=saved?.rect??null;answer.value=saved?.text??"";cv.setAttribute("aria-label",name);
       if(ui.pan)pan.click();
-      ui.view.setSize(img.width,img.height);msg.textContent=hint;
-    }catch(e){msg.textContent="读取图片失败，请另选 2500 万像素以内的参考图。"}
+      ui.view.setSize(img.width,img.height);
+      msg.textContent=saved?"已恢复上次反推 · "+name+"。可调整选区重新反推，或直接编辑结果。":hint;
+    }catch{if(token===seq)msg.textContent="读取图片失败，请另选 2500 万像素以内的参考图。"}
     finally{if(token===seq)lock(false)}
   }
   ref.onchange=async()=>{
     const file=ref.files[0];if(!file)return;
-    const url=URL.createObjectURL(file);
-    try{await load(url,file.name)}finally{URL.revokeObjectURL(url);ref.value=""}
+    try{await load({file})}finally{ref.value=""}
   };
   async function describe(){
     if(!img||busy)return;
     const settings=config.save();
+    const snapshot={...picture,rect:rect?.slice()??null};
     lock(true);msg.textContent=config.name()+" 正在本机识图… 首次加载可能需要几十秒。";
     try{
-      const body=await png(preview(img,rect||[0,0,img.width,img.height],settings.edge));
+      const body=await png(preview(img,snapshot.rect||[0,0,img.width,img.height],settings.edge));
       const r=await api.fetchApi("/character_atelier/describe/v2",{
         method:"POST",body,headers:{"Content-Type":"image/png","X-Atelier-Options":encodeOptions(settings)}});
       if(!r.ok)throw Error(r.status===404?"请重启 ComfyUI 后端加载反推功能。":(await r.text()).slice(0,160));
-      answer.value=(await r.json()).text;
-      msg.textContent="可先编辑结果，再填入"+target+"。排除项保持原样。";
+      const {text}=await r.json();
+      if(typeof text!=="string"||!text.trim())throw Error("未获得有效的反推结果，请重试。");
+      answer.value=text;
+      const stored=await history.save({...snapshot,text});
+      msg.textContent=(stored?"":"本次反推仅在当前页面保留。")+"可先编辑结果，再填入"+target+"。排除项保持原样。";
     }catch(e){msg.textContent=e.message}
     finally{lock(false)}
   }
@@ -526,8 +601,7 @@ async function reversePrompt(node,api){
   }
   button(foot,local?"追加到局部描述":"追加到目标",()=>apply(true));
   button(foot,"替换"+target,()=>apply(false),"primary");
-  lock(false);msg.textContent="请选择一张本地参考图。";
-  if(id)await load(fileURL(api,id),"当前立绘");
+  await load({restore:true});
 }
 
 async function promptOnly(node,api){
@@ -557,14 +631,58 @@ async function promptOnly(node,api){
     msg.textContent="等待超时，请检查队列。"
   }catch(e){msg.textContent=e.message}
 }
+async function previewSkin(node,app,api){
+  const {output}=await app.graphToPrompt();
+  const {prompt,origin,box,mode}=skinPreviewJob(output,node.id);
+  const ui=panel("打底预览 · "+mode),{d,bar,cv,msg}=ui;
+  msg.textContent="正在计算原图尺寸的打底，不载入模型、不生成成品。";
+  try{
+    const res=await api.fetchApi("/prompt",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({prompt,client_id:crypto.randomUUID()})});
+    const job=await res.json();
+    if(!res.ok||!job.prompt_id)throw Error(job.error?.message||"预览提交失败，请检查打底输入。");
+    for(let i=0;i<300&&d.open;i++){
+      await new Promise(resolve=>setTimeout(resolve,400));
+      const row=(await (await api.fetchApi("/history/"+job.prompt_id)).json())[job.prompt_id];
+      if(!row)continue;
+      const files=["skinPreview","knownPreview"].map(key=>row.outputs?.[key]?.images?.[0]);
+      if(files.some(v=>!v))throw Error(row.status?.messages?.find(m=>m[0]==="execution_error")?.[1].exception_message||"没有获得预览图。");
+      const images=await Promise.all([fileURL(api,origin),...files.map(v=>fileURL(api,v.filename,v.type,v.subfolder))].map(image));
+      if(!d.open)return;
+      let index=1;
+      ui.pan=true;ui.cursor="grab";cv.style.cursor=ui.cursor;
+      const refresh=viewport(ui,images[0].width,images[0].height,g=>g.drawImage(images[index],0,0),()=>box);
+      const names=["原图","打底结果","已有皮肤"];
+      const buttons=names.map((name,i)=>button(bar,name,()=>show(i)));
+      function show(i){
+        index=i;
+        buttons.forEach((b,j)=>{b.classList.toggle("primary",i===j);b.setAttribute("aria-pressed",String(i===j))});
+        cv.setAttribute("aria-label",names[i]);
+        msg.textContent=i===2?"白色表示保留原图结构的参考范围，仍允许重绘。原图直通不生成参考蒙版。":
+          "切换查看同一位置。滚轮缩放，拖动平移。只预览已应用到 B02 的选区。";
+        refresh();
+      }
+      show(1);return;
+    }
+    if(d.open)throw Error("预览等待超时，请检查运行队列。");
+  }catch(e){msg.textContent=e.message}
+}
+
 export function controls(node,name,app,api){
   const btn=(text,fn)=>{const b=node.addWidget("button",text,null,async()=>{try{await fn()}catch(e){alert(e.message)}},{serialize:false});b.serialize=false};
   const onResult=run=>{const original=node.onExecuted;node.onExecuted=function(data){original?.call(this,data);run(data)}};
-  if(name==="AtelierBrush"||name==="AtelierFoldCanvas"||standalone[name]){
+  if(name==="AtelierSkinStage"||name==="AtelierClothStage"){
+    const w=widget(node,"手绘边缘");
+    if(w){w.type="hidden";w.hidden=true;w.computeSize=()=>[0,-4];if(w.inputEl)w.inputEl.style.display="none"}
+    btn("编辑边缘图 · 预览 / 补线 / 擦除",()=>editStageEdges(node,app,api,{
+      panel,element,button,set,value,find,source,image,fileURL,comparisonPeek,bounds,presets
+    }));
+  }
+  if(brushTypes.includes(name)||standalone[name]){
     const w=widget(node,"笔迹");
     if(w){w.type="hidden";w.hidden=true;w.computeSize=()=>[0,-4];if(w.inputEl)w.inputEl.style.display="none"}
     const fold=name==="AtelierFoldCanvas";
-    if(!fold)btn(standalone[name]?"编辑独立蒙版":"分层编辑 · 红 / 橙 / 绿",()=>paint(node,api));
+    if(!fold)btn(standalone[name]?"编辑独立蒙版":name==="AtelierBrush"?"分层编辑 · 画选区与衔接":"分层编辑 · 红 / 橙 / 绿",()=>paint(node,api));
     btn("智能选区 · 点选 / 框选 / 磁力套索",()=>paint(node,api,true));
     if(fold)btn("画选区 · 草图 · 推移",()=>paint(node,api));
     btn("恢复本图蒙版 / 草稿",()=>restoreFor(node,api,true,false));
@@ -575,6 +693,7 @@ export function controls(node,name,app,api){
       return result;
     };
   }
+  if(name==="AtelierSkinBase")btn("预览打底 · 无需采样",()=>previewSkin(node,app,api));
   if(name==="AtelierPalette"){
     onResult(d=>node.caTone=d.tones?.[0]);
     btn("记住本次肤色",()=>{
@@ -594,11 +713,11 @@ export function controls(node,name,app,api){
     btn("图片反推 · 原图 / 参考图",()=>reversePrompt(node,api));
     btn("只试提示词 · 可修改英文",()=>promptOnly(node,api));
   }
-  if(name==="AtelierSave"){
-    onResult(d=>node.caOutput=d.images?.[0]);
-    btn("前后对比 · 用成品继续改",()=>visual(node,api));
+  if(name==="AtelierSave"||name==="AtelierLayerSave"){
+    onResult(d=>{clearRestored(node,false);node.caOutput=d.images?.[0]});
+    btn("前后对比 · 用成品继续改",()=>visual(node,api,app));
   }
-  if(name==="AtelierExchange"||name==="AtelierSave")
+  if(name==="AtelierExchange"||name==="AtelierSave"||name==="AtelierLayerSave")
     exchangeControls({node,app,api,btn,onResult,fileURL,widget,set,source});
   if(name==="AtelierSeedList")seedControls(node,btn,onResult,value,set);
 }
@@ -614,12 +733,23 @@ function bindMask(n,api){
   if(!n.graph)return;
   const image=widget(source(n),"image"),scheme=widget(n,"方案");
   if(!image||!scheme||bindings.get(n)===image)return;
-  const restore=(target,changed)=>restoreFor(target,api,false,changed)
-    .catch(e=>console.warn("本图蒙版未恢复",e.message));
+  const restore=(target,changed)=>{
+    if(changed&&target.type==="AtelierBrush"){
+      clearRestored(find(target,"Save"));
+      const stage=find(target,"SkinStage")||find(target,"ClothStage");
+      if(stage){
+        const lines=value(stage,"手绘边缘"),ink=value(target,"笔迹");
+        if(lines&&JSON.parse(lines).id!==image.value)set(stage,"手绘边缘","");
+        // The receiver installs the archived strokes before switching the file.
+        if(ink&&JSON.parse(ink).id===image.value)return;
+      }
+    }
+    return restoreFor(target,api,false,changed).catch(e=>console.warn("本图蒙版未恢复",e.message));
+  };
   if(!bindings.has(n)){
     const onScheme=scheme.callback;
     scheme.callback=function(...args){
-      n.properties.restoreImageMask=scheme.value==="自己画选区";
+      n.properties.restoreImageMask=scheme.value===drawingScheme(scheme.value);
       return onScheme?.apply(this,args);
     };
   }
@@ -646,6 +776,6 @@ function bindMask(n,api){
 
 export function bindImageMasks(graph,api){
   for(const n of graph?._nodes||[]){
-    if(["AtelierBrush","AtelierFoldCanvas"].includes(n.type)||standalone[n.type])bindMask(n,api);
+    if(brushTypes.includes(n.type)||standalone[n.type])bindMask(n,api);
   }
 }

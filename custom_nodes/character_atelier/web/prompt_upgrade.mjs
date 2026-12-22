@@ -1,3 +1,26 @@
+// The two new sliders need room below the original H18 inputs. Move only the
+// stock stack in the loaded graph, leaving saved files and custom layouts alone.
+export function fitSkinControls(graph){
+  if(!Array.isArray(graph?.nodes))return;
+  const node=id=>graph.nodes.find(n=>n.id===id);
+  // Make room for the mode picker and preview in the original D column.
+  const base=node(7),tones=node(28),card=node(24),hint=node(33);
+  if(base?.type==="AtelierSkinBase"&&tones?.type==="PreviewAny"&&card?.type==="PreviewImage"&&hint?.type==="Note"&&
+     [card,tones,base,hint].every((n,i)=>n.pos?.[0]===base.pos?.[0]&&n.pos?.[1]===[337,644,837,1023][i]&&
+       n.size?.[0]===368&&n.size[1]<=[248,126,210,97][i])){
+    card.size[1]=210;
+    tones.pos[1]=602;tones.size[1]=102;
+    base.pos[1]=762;base.size[1]=210;
+  }
+  const match=node(18),composite=node(19),note=node(37);
+  if(match?.type!=="AtelierSkinMatch"||composite?.type!=="AtelierComposite"||note?.type!=="Note")return;
+  if(![match,composite,note].every((n,i)=>n.pos?.[0]===1772&&n.pos[1]===[1440,1644,1886][i]&&n.size?.[0]===422))return;
+  if(match.size[1]>240||composite.size[1]>171||note.size[1]>103)return;
+  match.size[1]=240;
+  composite.pos[1]=1734;
+  note.pos[1]=1958;
+}
+
 // Upgrade only the known pre-negative C04b wiring in the opened copy.
 // The original E06 snapshot on disk and custom graphs are left alone.
 export function upgradePromptWiring(graph){
