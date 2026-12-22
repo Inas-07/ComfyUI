@@ -202,4 +202,61 @@ class RegionGuide:
         return output, 正向, aligned, 负向
 
 
-NODES = [(BoundaryBand, "边界选区 · 内外侧与保护"), (RegionGuide, "局部引导 · 材质与边缘")]
+def reference_attention(region, repeats):
+    """Give the skin sampler more context from visible, unedited reference tokens."""
+    indices = {}
+
+    def attend(q, k, v, options):
+        if q.ndim != 3 or k.shape != q.shape or v.shape != q.shape:
+            return q, k, v
+        tokens = q.shape[1]
+        key = (tokens, q.device)
+        if key not in indices:
+            # Only patch spatial self-attention with a known crop aspect ratio.
+            height = round(np.sqrt(tokens * region.shape[0] / region.shape[1]))
+            if height < 1 or tokens % height:
+                return q, k, v
+            grid = cv2.resize(region, (tokens//height, height), interpolation=cv2.INTER_AREA)
+            ids = np.flatnonzero(grid >= .85)
+            # Limit additional keys even if the user paints most of the crop.
+            ids = np.tile(ids, repeats)
+            if len(ids) > tokens//2:
+                ids = ids[np.linspace(0, len(ids)-1, tokens//2, dtype=int)]
+            indices[key] = torch.as_tensor(ids, device=q.device, dtype=torch.long)
+        ids = indices[key]
+        if not ids.numel():
+            return q, k, v
+        def enrich(x):
+            return torch.cat((x, x.index_select(1, ids)), dim=1)
+        return q, enrich(k), enrich(v)
+    return attend
+
+
+class SkinReference:
+    CATEGORY = BoundaryBand.CATEGORY
+    FUNCTION = "run"
+    RETURN_TYPES = ("MODEL","MASK")
+    RETURN_NAMES = ("皮肤模型","皮肤采样区")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{"模型":("MODEL",), "绿色参考":("MASK",), "局部皮肤":("MASK",),
+                            "回贴位置":("ATELIER_RECT",),
+                            "参考次数":("INT",{"default":5,"min":0,"max":12,
+                                            "tooltip":"在第一遍模型自注意力中重复参考绿区特征。0 关闭。只参考裁切框内的绿色。"})}}
+
+    def run(self, 模型, 绿色参考, 局部皮肤, 回贴位置, 参考次数):
+        from .skin import byte
+        ref = projection(byte(绿色参考).astype(np.float32)/255, 回贴位置, tuple(局部皮肤.shape[1:]))
+        if not ref.any():
+            return 模型, 局部皮肤
+        allowed = 局部皮肤 * torch.from_numpy(ref == 0).to(局部皮肤)
+        if not 参考次数:
+            return 模型, allowed
+        model = 模型.clone()
+        model.set_model_attn1_patch(reference_attention(ref, 参考次数))
+        return model, allowed
+
+
+NODES = [(BoundaryBand, "边界选区 · 内外侧与保护"), (RegionGuide, "局部引导 · 材质与边缘"),
+         (SkinReference, "红蓝分区 · 绿区特征参考")]

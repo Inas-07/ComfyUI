@@ -24,6 +24,7 @@ ART = ROOT / "web" / "presets"
 EXAMPLES = {"胸针 · 蓝宝石": "badge", "左袖 · 布料破损": "arm", "右腿 · 去薄袜": "leg",
             "红绳 · 绕双臂": "wrap", "领带 · 缎面": "tie", "领带 · 柔光": "soft"}
 FREE, NATIVE = "自己画选区", "使用右键蒙版"
+SPLIT = "红蓝分区"
 AUTO = "跟随示例"
 PRESET = "自动（任务预设）"
 KINDS = [PRESET, "补画皮肤", "去薄袜", "衣物破损"]
@@ -87,7 +88,7 @@ class Base:
 class Brush(Base):
     @classmethod
     def INPUT_TYPES(cls):
-        t = inp(原图="IMAGE", 透明遮罩="MASK", 方案=[*EXAMPLES, FREE, NATIVE], 笔迹=multi())
+        t = inp(原图="IMAGE", 透明遮罩="MASK", 方案=[*EXAMPLES, FREE, NATIVE, SPLIT], 笔迹=multi())
         t["optional"] = {"右键蒙版": ("MASK",)}
         t["hidden"] = {"graph": "PROMPT", "uid": "UNIQUE_ID"}
         return t
@@ -124,33 +125,45 @@ class Brush(Base):
                 raise ValueError("底图已更换，请重新画选区。")
             m = decode(payload["m"], "RGB", size)
             seam_options = payload.get("seam", {})
-            if payload["ink"]:
+            if 方案 != SPLIT and payload["ink"]:
                 ink = decode(payload["ink"], "RGBA", size)
-            if payload.get("base") in TASKS:
+            if 方案 != SPLIT and payload.get("base") in TASKS:
                 key = "draw_"+payload["base"]
-        red, skin, ref = [v.copy() for v in cv2.split(m)]
-        # The editor stores three independent channels. Orange needs generation
-        # permission even if the user has never drawn in the red channel.
-        ref[alpha < 250] = 0
+        red, skin, ref = cv2.split(m)
+        split = 方案 == SPLIT
+        if split:
+            # A previous orange drawing must never grant permission in this mode.
+            skin.fill(0)
+        ref[alpha < (1 if split else 250)] = 0
         locked = (ref > 0) | (alpha == 0)
         red[locked] = 0
         skin[locked] = 0
+        manual = None
+        if seam_options.get("mask"):
+            manual = decode(seam_options["mask"], "RGBA", size)[...,3]
+        if split:
+            # Assign each pixel to exactly one material, retaining the painted
+            # opacity at the outer edge. No auto band when blue is empty.
+            fabric = manual >= 128 if manual is not None else np.zeros(size, bool)
+            skin = np.where(fabric, 0, red).astype(np.uint8)
+            seam = (red-skin).astype(np.float32)/255
+        else:
+            seam = brush_seam(red, skin, seam_options, manual)
         edit = np.maximum(red, skin)
         if ink is not None:
             # A drawing in red must not replace the orange base or green reference.
             ink[(skin > 0) | (ref > 0), 3] = 0
         if np.count_nonzero(edit >= 128) < 4:
+            if split:
+                raise ValueError("请在可见区域画红色范围。绿色默认锁定，蓝色只能在红区内标出衣缘。")
             raise ValueError("请画出有效范围。绿色区域和透明背景会被锁定。")
         viz = rgb.copy()
-        for layer, color in [(edit, [255,55,79]), (skin,[255,162,15]), (ref,[0,200,140])]:
+        detail = (seam*255,[96,141,255]) if split else (skin,[255,162,15])
+        for layer, color in [(edit, [255,55,79]), detail, (ref,[0,200,140])]:
             sel = layer > 60
             viz[sel] = .38*viz[sel]+.62*np.array(color)
         if ink is not None:
             blend(viz, ink[..., :3], ink[..., 3])
-        manual = None
-        if seam_options.get("mask"):
-            manual = decode(seam_options["mask"], "RGBA", size)[...,3]
-        seam = brush_seam(red, skin, seam_options, manual)
         return (tensor(edit), tensor(skin), tensor(ref), (ink, key), key, tensor(viz),
                 torch.from_numpy(seam)[None], tensor(red))
 
