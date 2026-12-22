@@ -13,7 +13,11 @@ export function stageOf(node){
 export const asset=(api,row,index,input=false)=>api.apiURL(path+"/"+row.id+"/"+(input?"input":"output")+"/"+index);
 export const primary=row=>row.inputs.findIndex(image=>image.node===row.primary);
 export const stamp=row=>new Date(row.created).toLocaleString("zh-CN",{hour12:false,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
-const stageName=row=>workflows[row.stage]||workflows[row.kind];
+export function stageWorkflow(row,dest){
+  const family=["IL","ANIMA"].includes(row.family)?row.family:"";
+  return workflows[dest]+(family&&["skinGen","clothGen"].includes(dest)?"-"+family:"");
+}
+const stageName=row=>stageWorkflow(row,row.stage||row.kind);
 export const title=row=>row.title||stageName(row)+" · "+stamp(row);
 export const libraryEvents=new EventTarget();
 
@@ -411,7 +415,7 @@ export async function openLibrary({api,app,node,send,preferred,historyFirst=fals
     }else el(actions,"small","av-muted",row.revision?"Git · "+row.revision:"版本 · "+row.id.slice(0,8));
     const dest=el(actions,"select");dest.setAttribute("aria-label","发送到");
     const targets=row.stage==="skinGen"?["skinGen","clothGen"]:row.stage==="clothGen"?["clothGen"]:Object.keys(workflows);
-    for(const key of targets)dest.add(new Option((row.stage===key?"继续 ":"发送到 ")+workflows[key],key));
+    for(const key of targets)dest.add(new Option((row.stage===key?"继续 ":"发送到 ")+stageWorkflow(row,key),key));
     dest.value=row.stage||(row.kind==="xixi"?"folds":"xixi");
     const sendTo=open=>work(async()=>{
       const key=dest.value;

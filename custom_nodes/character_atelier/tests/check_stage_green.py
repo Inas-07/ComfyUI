@@ -21,6 +21,7 @@ with patch.object(sys, "argv", ["test", "--cpu"]):
     import comfy.options
     comfy.options.enable_args_parsing()
     from atelier_green import retouch as rt
+    from atelier_green import adapters as ad
     from atelier_green.transitions import SkinReference
 
 
@@ -31,6 +32,48 @@ def png(pixels):
 
 
 class GreenProtection(unittest.TestCase):
+    def test_adapter_reference_is_independent_of_redraw_and_sampling_margin(self):
+        layers = np.zeros((24, 32, 3), np.uint8)
+        layers[4:16, 4:16, 0] = 255
+        layers[6:10, 10:24, 2] = 255
+        blue = np.zeros((24, 32, 4), np.uint8)
+        blue[7:9, 6:16, 3] = 255
+        ink = json.dumps(dict(m=png(layers), seam={"mask": png(blue)}))
+        pixels = np.zeros_like(layers)
+        pixels[layers[..., 2] != 0] = [214, 166, 159]
+        source = rt.tensor(pixels)
+        alpha = torch.zeros(1, 24, 32)
+        alpha[:, 6, 10] = 1
+        rect = (4, 4, 12, 12, "custom", False)
+        local = source[:, 4:16, 4:16]
+        for protect in (False, True):
+            out = ad.AdapterBrush().run(source, alpha, rt.SPLIT, ink, protect)
+            self.assertEqual(out[2][0, 6, 10], 0)
+            self.assertEqual(out[2][0, 8, 11], 1)
+            self.assertEqual(out[8][0, 8, 11], int(protect))
+            self.assertEqual(out[8][0, 8, 20], 1)
+            self.assertEqual(out[1][0, 9, 11], int(not protect))
+            self.assertEqual(out[6][0, 8, 11], int(not protect))
+            for enabled in (False, True):
+                settings, preview, sample = ad.ILReference().run(
+                    source, out[2], local, torch.ones(1, 12, 12), out[8], rect, enabled, ad.S1, ad.GREEN, .55)
+                self.assertEqual(settings[0], ad.S1 if enabled else None)
+                self.assertEqual(sample[0, 4, 7], int(not protect))
+                self.assertTrue((rt.byte(preview) == [214, 166, 159]).all())
+
+    def test_empty_green_skips_adapter_and_local_reference_preserves_clothing(self):
+        image = torch.rand(1, 24, 32, 3)
+        empty = torch.zeros(1, 24, 32)
+        rect = (0, 0, 32, 24, "custom", False)
+        inputs = (image, empty, image, 1 - empty, empty, rect, True, ad.A1)
+        for source, weight, active in [(ad.GREEN, 1., None), (ad.LOCAL, 0., None), (ad.LOCAL, 1., ad.A1)]:
+            settings, preview, sample = ad.AnimaReference().run(*inputs, source, weight)
+            self.assertEqual(settings[0], active)
+            self.assertTrue((sample == 1).all())
+            if active:
+                self.assertIs(preview, image)
+            self.assertIs(ad.AnimaTransfer().run(image, settings)[0], image)
+
     def test_green_wins_over_both_materials_even_with_legacy_overlap_flag(self):
         layers = np.zeros((24, 32, 3), np.uint8)
         layers[2:22, 2:28, 0] = 255

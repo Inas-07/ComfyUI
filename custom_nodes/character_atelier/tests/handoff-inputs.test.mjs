@@ -1,11 +1,30 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {registerInputImage,syncInputImages} from "../web/handoff_inputs.mjs";
+import {setInput} from "../web/exchange.mjs";
+import {stageWorkflow} from "../web/versions.mjs";
+
+test("family-specific continuation preserves the target protection widget",()=>{
+  for(const family of ["IL","ANIMA"]){
+    assert.equal(stageWorkflow({family},"clothGen"),"clothGen-"+family);
+    assert.equal(stageWorkflow({},"clothGen"),"clothGen");
+    const brush={type:"AtelierAdapterBrush",inputs:[{name:"原图",link:1}],widgets_values:["红蓝分区","",true]};
+    const load={id:1,type:"LoadImage",widgets_values:["original.png"]};
+    const stage={type:"AtelierClothStage",widgets_values:["整个有效红区",""]};
+    const graph={nodes:[brush,load,stage],links:[[1,1]]};
+    const record={id:"new.png",m:"paint"};
+    setInput(graph,record.id,"xixi",{record});
+    assert.deepEqual(brush.widgets_values,["红蓝分区",JSON.stringify(record),true]);
+    assert.equal(stage.widgets_values[0],"仅红蓝交叠");
+    setInput(graph,record.id,"xixi",{record,protectGreen:false});
+    assert.equal(brush.widgets_values[2],false);
+  }
+});
 
 const load=value=>({type:"LoadImage",widgets:[{name:"image",value,options:{values:["original.png"]}}]});
 const response=files=>({ok:true,json:async()=>({LoadImage:{input:{required:{image:[files,{image_upload:true}]}}}})});
 
-for(const type of ["AtelierBrush","AtelierFoldCanvas"]){
+for(const type of ["AtelierBrush","AtelierAdapterBrush","AtelierFoldCanvas"]){
   test(type+" resolves the new continuation image before graph validation",async()=>{
     const image=load("Atelier_new.png"),missing=load("missing.png");
     const graph={_nodes:[{type},image,missing]};

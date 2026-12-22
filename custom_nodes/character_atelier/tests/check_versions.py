@@ -66,6 +66,19 @@ class TestVersions(unittest.TestCase):
         self.assertNotIn("scope",again)
         self.assertEqual(v.transfer(key,1,target_stage="clothGen")["scope"],"仅红蓝交叠")
 
+    def test_adapter_transfer_keeps_family_and_stage_local_protection(self):
+        run=self.job()
+        prompt=run["prompt"][2]
+        prompt["3"]["class_type"]="AtelierAdapterBrush"
+        prompt["3"]["inputs"].update(方案="红蓝分区",保护绿色=False,笔迹=json.dumps({"id":"in.png","m":"mask"}))
+        prompt["8"]=dict(class_type="AtelierSkinStage",inputs=dict(原图=["1",0],修改范围=["3",0]))
+        prompt["9"]=dict(class_type="AtelierAnimaModel",inputs={})
+        key=self.v.capture("anima",run)
+        row=self.v.save(key,"anima","")
+        self.assertEqual(row["family"],"ANIMA")
+        self.assertFalse(self.v.transfer(key,0,target_stage="skinGen")["protectGreen"])
+        self.assertNotIn("protectGreen",self.v.transfer(key,0,target_stage="clothGen"))
+
     def test_cloth_continuation_uses_its_own_saved_regions_and_scope(self):
         v=self.v
         run=self.job()

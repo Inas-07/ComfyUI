@@ -1,12 +1,12 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { controls, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261222.5";
-import { installPreviewCache } from "./last_result.mjs?rev=20261222.2";
+import { controls, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261222.6";
+import { installPreviewCache } from "./last_result.mjs?rev=20261222.3";
 import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
 import { upgradePromptWiring, fitSkinControls } from "./prompt_upgrade.mjs?skin=2";
-import { installVersionGuard } from "./versions.mjs?rev=20261222.2";
-import { syncInputImages } from "./handoff_inputs.mjs";
-import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261222.2";
+import { installVersionGuard } from "./versions.mjs?rev=20261222.3";
+import { syncInputImages } from "./handoff_inputs.mjs?rev=20261222.3";
+import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261222.3";
 
 app.registerExtension({
   name: "CharacterAtelier.Native",
@@ -32,10 +32,12 @@ app.registerExtension({
     installVersionSidebar(app,api);
     // A link to an additional native workflow tab, only on explicit navigation.
     const choice = new URLSearchParams(location.search).get("atelier");
-    if (!["01", "xixi", "molotov", "folds", "layers", "redblue", "skinGen", "clothGen"].includes(choice)) return;
+    const split=/^(skinGen|clothGen)-(IL|ANIMA)$/.test(choice);
+    if (!split&&!["01", "xixi", "molotov", "folds", "layers", "redblue", "skinGen", "clothGen"].includes(choice)) return;
     setTimeout(async () => {
       try {
         let name = {xixi:"molotov",molotov:"molotov",redblue:"molotov · 红蓝分区 824f70c6",folds:"褶皱控制",layers:"半透明分层","01":"01_SDXL_Detail",skinGen:"skinGen",clothGen:"clothGen"}[choice];
+        if(split)name=choice;
         const path = choice === "01" ? "Character_Atelier/" + name : name;
         let res = await api.getUserData("workflows/" + path + ".json");
         if(res.status===404&&choice==="xixi"){

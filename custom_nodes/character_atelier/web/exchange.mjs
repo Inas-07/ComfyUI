@@ -1,5 +1,5 @@
-import {workflows,openLibrary,service,workflowKind,stageOf} from "./versions.mjs?rev=20261222.2";
-import {brushTypes,keepAlpha,registerInputImage} from "./handoff_inputs.mjs";
+import {stageWorkflow,openLibrary,service,workflowKind,stageOf} from "./versions.mjs?rev=20261222.3";
+import {brushTypes,keepAlpha,registerInputImage} from "./handoff_inputs.mjs?rev=20261222.3";
 import {drawingScheme} from "./mask_store.mjs?rev=20261222";
 const inbox=key=>"/userdata/"+encodeURIComponent("character_atelier/inbox/"+key+".json");
 const ofType=(graph,type)=>graph?._nodes.find(n=>n.type===type);
@@ -23,6 +23,8 @@ export function receiveResult(node,brush,carry,{widget,set,source}){
   registerInputImage(image,name);
   set(brush,"方案",stage?"红蓝分区":drawingScheme(widget(brush,"方案")?.value));
   set(brush,"笔迹",stage&&record?JSON.stringify(record):"");
+  if(brush.type==="AtelierAdapterBrush"&&typeof carry.protectGreen==="boolean")
+    set(brush,"保护绿色",carry.protectGreen);
   if(stage)set(stage,"手绘边缘",edges?JSON.stringify(edges):"");
   if(stage?.type==="AtelierClothStage"&&record)set(stage,"衣物范围",scope||"仅红蓝交叠");
   set(input,"image",name);
@@ -57,7 +59,9 @@ export function setInput(graph,name,fromKind,carry={}){
   if(load?.type!=="LoadImage")throw Error("目标的原图没有连接到加载图像节点。");
   load.widgets_values[0]=name;
   const stage=graph.nodes.find(n=>["AtelierSkinStage","AtelierClothStage"].includes(n.type));
+  const protect=carry.protectGreen??brush.widgets_values?.[2]??true;
   brush.widgets_values=[stage?"红蓝分区":drawingScheme(brush.widgets_values?.[0]),carry.record?JSON.stringify(carry.record):""];
+  if(brush.type==="AtelierAdapterBrush")brush.widgets_values.push(protect);
   if(stage){
     stage.widgets_values[stage.widgets_values.length-1]=carry.edges?JSON.stringify(carry.edges):"";
     if(carry.record&&stage.type==="AtelierClothStage")stage.widgets_values[0]=carry.scope||"仅红蓝交叠";
@@ -73,12 +77,13 @@ export function setInput(graph,name,fromKind,carry={}){
 export function showVersions(app,api,{node,preferred,historyFirst=false}={}){
   async function send(row,index,dest,open){
     let target;
+    const template=stageWorkflow(row,dest);
     if(open&&row.stage===dest&&row.graph){
       target=await service(api,"restore",{id:row.id});
     }else if(open){
-      let graph=await api.getUserData("workflows/"+workflows[dest]+".json");
+      let graph=await api.getUserData("workflows/"+template+".json");
       if(graph.status===404&&dest==="xixi")graph=await api.getUserData("workflows/嘻嘻.json");
-      if(!graph.ok)throw Error("找不到目标工作流，请在工作流根目录保留 "+workflows[dest]+".json");
+      if(!graph.ok)throw Error("找不到目标工作流，请在工作流根目录保留 "+template+".json");
       target=await graph.json();
     }
     const carry=await transferResult(api,row,index,dest);
@@ -88,7 +93,7 @@ export function showVersions(app,api,{node,preferred,historyFirst=false}={}){
     if(!saved.ok)throw Error("文件已复制，但未能保存接收记录。");
     if(open){
       setInput(target,name,row.kind,carry);
-      await app.loadGraphData(target,true,true,workflows[dest]+" · 续修 "+name.slice(8,16));
+      await app.loadGraphData(target,true,true,template+" · 续修 "+name.slice(8,16));
     }
   }
   return openLibrary({node,app,api,send,preferred,historyFirst});

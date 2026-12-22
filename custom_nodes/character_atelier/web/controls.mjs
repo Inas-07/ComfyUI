@@ -5,14 +5,14 @@ import {captionHistory,validCaption} from "./caption_history.mjs";
 import {AUTO_SETTINGS,skinPreviewJob} from "./sampling_settings.mjs?rev=20261222";
 import {maskStore,restoreMask,drawingScheme} from "./mask_store.mjs?rev=20261222";
 import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
-import {exchangeControls,seedControls,transferResult,receiveResult} from "./exchange.mjs?rev=20261222.2";
-import {archiveCurrent,service,stageOf} from "./versions.mjs?rev=20261222.2";
-import {restoreResults,clearRestored} from "./last_result.mjs?rev=20261222.2";
-import {registerInputImage,brushTypes,keepAlpha} from "./handoff_inputs.mjs";
+import {exchangeControls,seedControls,transferResult,receiveResult} from "./exchange.mjs?rev=20261222.3";
+import {archiveCurrent,service,stageOf} from "./versions.mjs?rev=20261222.3";
+import {restoreResults,clearRestored} from "./last_result.mjs?rev=20261222.3";
+import {registerInputImage,brushTypes,keepAlpha} from "./handoff_inputs.mjs?rev=20261222.3";
 import {createViewport} from "./viewport.mjs";
-import {editLayers,comparisonPeek} from "./layer_panel.mjs?rev=20261222.5";
+import {editLayers,comparisonPeek} from "./layer_panel.mjs?rev=20261222.6";
 import {standalone,stamp,scopeFor} from "./mask_layers.mjs";
-import {editStageEdges} from "./stage_edges.mjs?rev=20261222.4";
+import {editStageEdges} from "./stage_edges.mjs?rev=20261222.5";
 
 const widget=(n,k)=>n?.widgets?.find(w=>w.name===k);
 const value=(n,k)=>widget(n,k)?.value;
@@ -24,7 +24,8 @@ function set(n,k,v) {
   n.graph?.change();
   n.setDirtyCanvas(true,true);
 }
-const find=(node,name)=>node.graph?._nodes.find(n=>n.type==="Atelier"+name);
+const find=(node,name)=>node.graph?._nodes.find(n=>n.type==="Atelier"+name||
+  (name==="Brush"&&n.type==="AtelierAdapterBrush"));
 function syncPalette(brush,record){
   const config=record.skinMatch;
   if(!config)return;
@@ -36,6 +37,8 @@ function syncPalette(brush,record){
   n.caTone="";
 }
 function selectedModel(node){
+  if(find(node,"AnimaModel"))return "Anima Base 1.0";
+  if(find(node,"ILModel"))return value(find(node,"ILModel"),"底模");
   const stage=find(node,"StageModel");
   if(stage)return value(stage,"模型");
   const field=(n,key)=>{
@@ -682,7 +685,7 @@ export function controls(node,name,app,api){
     const w=widget(node,"笔迹");
     if(w){w.type="hidden";w.hidden=true;w.computeSize=()=>[0,-4];if(w.inputEl)w.inputEl.style.display="none"}
     const fold=name==="AtelierFoldCanvas";
-    if(!fold)btn(standalone[name]?"编辑独立蒙版":name==="AtelierBrush"?"分层编辑 · 画选区与衔接":"分层编辑 · 红 / 橙 / 绿",()=>paint(node,api));
+    if(!fold)btn(standalone[name]?"编辑独立蒙版":name==="AtelierLayerBrush"?"分层编辑 · 红 / 橙 / 绿":"分层编辑 · 画选区与衔接",()=>paint(node,api));
     btn("智能选区 · 点选 / 框选 / 磁力套索",()=>paint(node,api,true));
     if(fold)btn("画选区 · 草图 · 推移",()=>paint(node,api));
     btn("恢复本图蒙版 / 草稿",()=>restoreFor(node,api,true,false));
@@ -734,7 +737,7 @@ function bindMask(n,api){
   const image=widget(source(n),"image"),scheme=widget(n,"方案");
   if(!image||!scheme||bindings.get(n)===image)return;
   const restore=(target,changed)=>{
-    if(changed&&target.type==="AtelierBrush"){
+    if(changed&&["AtelierBrush","AtelierAdapterBrush"].includes(target.type)){
       clearRestored(find(target,"Save"));
       const stage=find(target,"SkinStage")||find(target,"ClothStage");
       if(stage){

@@ -131,7 +131,7 @@ class Brush(Base):
     RETURN_TYPES = ("MASK", "MASK", "MASK", "ATELIER_SKETCH", "STRING", "IMAGE", "MASK", "MASK")
     RETURN_NAMES = ("修改范围", "新皮肤", "取色保护", "草图", "任务", "选区预览", "衔接区", "红色选区")
 
-    def run(self, 原图, 透明遮罩, 方案, 笔迹="", 右键蒙版=None, graph=None, uid=None):
+    def run(self, 原图, 透明遮罩, 方案, 笔迹="", 右键蒙版=None, graph=None, uid=None, *, protect_green=True):
         rgb = byte(原图)
         h, w = size = rgb.shape[:2]
         alpha = 255-mask8(透明遮罩, size)
@@ -170,7 +170,7 @@ class Brush(Base):
         if split:
             # A previous orange drawing must never grant permission in this mode.
             skin.fill(0)
-            allow_overlap = False
+            allow_overlap = not protect_green
         # D05 always samples the original through the entire valid green mask.
         # Red/orange can lift the lock without changing that sample or its weight.
         ref[alpha < (1 if split else 250)] = 0

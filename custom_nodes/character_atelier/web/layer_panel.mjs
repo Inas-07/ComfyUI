@@ -92,7 +92,7 @@ async function loadLayerData(node,api,{value,find,image,presets},id,img,readOnly
     for(const layer of layers)layer.load(pixels,record?.version);
     if(red?.ink&&ink)ctx(red.ink).drawImage(await image(ink),0,0);
   }
-  if(green)green.allowOverlap=!split&&!single&&record?.allowGreenOverlap===true;
+  if(green)green.allowOverlap=split?value(node,"保护绿色")===false:!single&&record?.allowGreenOverlap===true;
   // Keep old snapshots that still use an external band node on their old path.
   const hasSeam=split||(!single&&node.outputs?.some(o=>o.name==="衔接区")&&!find(node,"BoundaryBand"));
   const manual=hasSeam&&record?.seam?.mask?await image("data:image/png;base64,"+record.seam.mask):null;
@@ -108,7 +108,10 @@ async function loadLayerData(node,api,{value,find,image,presets},id,img,readOnly
     if(split){
       seam.title="蓝色 · 衣缘衔接";
       seam.hint="在红区内沿衣缘画一条连续的带，给折边和接触阴影留出空间。";
-      if(find(node,"SkinReference")){
+      if(node.type==="AtelierAdapterBrush"){
+        green.title="绿色 · 原图参考";
+        green.hint=green.allowOverlap?"红区内可重绘，红区外只取参考。":"保护原像素。关闭 02 的保护绿色可重绘红绿重叠区。";
+      }else if(find(node,"SkinReference")){
         green.title="绿色 · 皮肤参考与保护";
         green.hint="涂在重绘区附近、光照相似的原图皮肤上，避开衣料和高光。绿色保留原像素。";
       }
@@ -145,7 +148,8 @@ export async function editLayers(node,api,helpers,startSmart=false){
   const split=scheme===splitScheme,scope=drawingScope(scheme,scopeFor(node.type));
   const cloth=split&&find(node,"ClothStage"),skin=split&&find(node,"SkinStage");
   const whole=cloth&&value(cloth,"衣物范围")==="整个有效红区";
-  const stageTip=cloth?(whole?"整片衣物 · 改红区，蓝色仅引导轮廓，绿色保护原图":"衣缘 · 只改红蓝交叠部分，绿色保护原图"):
+  const stageTip=split&&green.allowOverlap?"已关闭绿色保护 · 按红蓝分区重绘，绿色仍可提供参考":
+    cloth?(whole?"整片衣物 · 改红区，蓝色仅引导轮廓，绿色保护原图":"衣缘 · 只改红蓝交叠部分，绿色保护原图"):
     skin?"皮肤 · 红区补皮肤，蓝带留给衣物，绿色参考并保护":"";
   let {store}=dataSource;
   if(green&&!extraction&&!split){
@@ -176,7 +180,7 @@ export async function editLayers(node,api,helpers,startSmart=false){
     return {version:2,id,base:red?.task?.(base)||"",box:box||[0,0,w,h],
       m:pack(roles.map(k=>layers.find(l=>l.role===k)?.mask||null),w,h),
       ink:red?.ink&&bounds(red.ink)?red.ink.toDataURL().split(",")[1]:"",...(!extraction&&!split?{skinMatch}:{}),
-      ...(green?.allowOverlap?{allowGreenOverlap:true}:{}),
+      ...(!split&&green?.allowOverlap?{allowGreenOverlap:true}:{}),
       ...(seam?{seam:seam.serialize()}:{})};
   }
   async function draft(){
@@ -322,7 +326,8 @@ export async function editLayers(node,api,helpers,startSmart=false){
       element(opts,"small","修改数值后点重算 · 只用红色在橙区外的部分");
     }else if(l===green){
       if(split){
-        element(opts,"small",find(node,"SkinReference")?
+        element(opts,"small",node.type==="AtelierAdapterBrush"?
+          "图像参考选择「原图绿色选区」时，读取 01 的绿色像素，含裁切框外。02 的保护开关独立控制哪些像素可改。":find(node,"SkinReference")?
           "第一遍采样参考裁切框内的绿色特征。不打底、不校色。参考次数设为 0 时仅保护。":
           "可选。绿色优先保护，保留原像素，不参与打底或校色。");
         return;

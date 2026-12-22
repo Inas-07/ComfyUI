@@ -16,8 +16,9 @@ from PIL import Image
 BRANCH = "atelier/image-versions"
 OUTPUTS = {"AtelierSave": "xixi", "AtelierExchange": "folds", "AtelierLayerSave": "layers"}
 LABELS = {"xixi": "molotov", "folds": "褶皱控制", "layers": "半透明分层"}
-BRUSHES = ("AtelierBrush", "AtelierFoldCanvas", "AtelierLayerBrush")
+BRUSHES = ("AtelierBrush", "AtelierAdapterBrush", "AtelierFoldCanvas", "AtelierLayerBrush")
 STAGES = {"AtelierSkinStage": "skinGen", "AtelierClothStage": "clothGen"}
+FAMILIES = {"AtelierILModel": "IL", "AtelierAnimaModel": "ANIMA"}
 STAGE_TARGETS = {"skinGen": ("skinGen", "clothGen"), "clothGen": ("clothGen",)}
 ID = re.compile(r"[a-f0-9]{32}")
 TRANSFER = re.compile(r"Atelier_([a-f0-9-]{36})\.png")
@@ -223,6 +224,10 @@ class Versions:
                 for node in prompt.values():
                     if node["class_type"] in STAGES:
                         meta["stage"] = STAGES[node["class_type"]]
+                        for detail in prompt.values():
+                            if detail["class_type"] in FAMILIES:
+                                meta["family"] = FAMILIES[detail["class_type"]]
+                                break
                         meta["seeds"] = [str(s["inputs"]["seed"]) for s in prompt.values()
                                          if s["class_type"] == "KSampler" and isinstance(s["inputs"].get("seed"), int)]
                         break
@@ -408,6 +413,8 @@ class Versions:
             if edges:
                 edges["id"] = name
             carry = {"name":name, "record":record, "edges":edges}
+            if origin == target_stage and "保护绿色" in brush:
+                carry["protectGreen"] = brush["保护绿色"]
             if target_stage == "clothGen":
                 carry["scope"] = stage.get("衣物范围","仅红蓝交叠") if origin == "clothGen" else "仅红蓝交叠"
             return carry
