@@ -1,13 +1,13 @@
 import {validTones,memoryKey} from "./skin_match.mjs";
 import {smartPicker,preview,png} from "./selection.mjs";
-import {captionControls,encodeOptions} from "./caption.mjs?prompts=3";
+import {captionControls,encodeOptions,detailOptions,termPicker,appendTerms} from "./caption.mjs?prompts=4";
 import {captionHistory,validCaption} from "./caption_history.mjs";
 import {AUTO_SETTINGS,skinPreviewJob} from "./sampling_settings.mjs?rev=20261222";
 import {maskStore,restoreMask,drawingScheme} from "./mask_store.mjs?rev=20261222";
 import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
 import {exchangeControls,seedControls,transferResult,receiveResult} from "./exchange.mjs?rev=20261223";
 import {archiveCurrent,service,stageOf} from "./versions.mjs?rev=20261222.3";
-import {restoreResults,clearRestored} from "./last_result.mjs?rev=20261222.3";
+import {restoreResults,clearRestored,stagePreview,localGeneration} from "./last_result.mjs?rev=20261223";
 import {registerInputImage,brushTypes,keepAlpha} from "./handoff_inputs.mjs?rev=20261222.3";
 import {createViewport} from "./viewport.mjs";
 import {editLayers,comparisonPeek} from "./layer_panel.mjs?rev=20261223";
@@ -424,9 +424,23 @@ async function visual(node,api,app){
   await load()
 }
 const promptField=node=>node.type==="AtelierRegionGuide"?"局部描述":"目标描述";
-async function reversePrompt(node,api){
+export function bindGenerationCaption(graph,app,api){
+  const stage=stagePreview(graph);
+  if(!stage)return;
+  const {preview,prompt}=stage;
+  const label="框选反推 · 追加到正向 / 反向";
+  if(widget(preview,label))return;
+  const shortcut=preview.addWidget("button",label,null,async()=>{
+    try{await reversePrompt(prompt,api,app,true)}catch(e){alert(e.message)}
+  },{serialize:false});
+  shortcut.serialize=false;
+}
+
+async function reversePrompt(node,api,app,generated=false){
   const target=promptField(node),local=target==="局部描述";
-  const ui=panel((local?"C04b 衔接区":"C04 主提示词")+" · 图片反推"),{d,bar,cv,foot,msg}=ui;
+  const stage=!local&&stagePreview(node.graph);
+  if(generated&&stage?.prompt!==node)throw Error("找不到当前工作流的局部生成图与 04 提示词节点。");
+  const ui=panel(generated?"局部生成图反推 · 追加到 04":(local?"C04b 衔接区":"C04 主提示词")+" · 图片反推"),{d,bar,cv,foot,msg}=ui;
   d.style.width="min(94vw,1340px)";
   cv.style.height="clamp(230px, 100vh - 394px, 720px)";cv.style.cursor="crosshair";
   const viewBar=element(d,"nav");bar.after(viewBar);
@@ -434,19 +448,38 @@ async function reversePrompt(node,api){
   element(d,"style",".ca-native .ca-readout{font-variant-numeric:tabular-nums;color:#96e3da;margin-left:auto}.ca-native button:disabled{opacity:.5;cursor:default}.ca-native .ca-percent{width:58px;text-align:center;font-variant-numeric:tabular-nums}");
   const ref=element(bar,"input");ref.type="file";ref.accept="image/*";ref.style.display="none";
   const active=find(node,"Brush")||find(node,"FoldCanvas");
-  const id=active&&value(source(active),"image");
-  const history=captionHistory(node,api.user);
-  const original=button(bar,"当前立绘",()=>load());
-  button(bar,"选择参考图",()=>ref.click());
+  const input=active&&widget(source(active),"image"),id=input?.value;
+  const history=!generated&&captionHistory(node,api.user);
+  let original;
+  if(generated){
+    element(bar,"span","拖框选中一个细节，尽量避开周围内容。仅将选区交给本机 Qwen 识别。");
+  }else{
+    if(stage?.prompt===node)button(bar,"局部生成图",()=>{d.close();return reversePrompt(node,api,app,true)});
+    original=button(bar,"当前立绘",()=>load());
+    button(bar,"选择参考图",()=>ref.click());
+  }
   function menu(label,opts){
     const v=element(bar,"select");v.setAttribute("aria-label",label);
     for(const [key,name] of Object.entries(opts))v.add(new Option(name,key));
     return v;
   }
-  const config=captionControls({node,ui,element,button,menu,anima:selectedModel(node)==="Anima Base 1.0"});
-  const run=button(bar,"开始反推",describe,"primary");
+  const config=generated?null:captionControls({node,ui,element,button,menu,anima:selectedModel(node)==="Anima Base 1.0"});
+  const run=button(bar,generated?"反推选区":"开始反推",describe,"primary");
+  const picks=generated&&element(d,"nav");
+  if(generated){
+    picks.className="ca-terms";
+    element(d,"style",`
+.ca-native .ca-terms:empty{display:none}
+.ca-native .ca-terms button{border-radius:16px;font-size:13px;padding:3px 12px;overflow-wrap:anywhere}
+.ca-native .ca-terms button[aria-pressed=true]{background:#17443e;color:#abf5e2;border-color:#4aa894}
+.ca-native .ca-terms button[aria-pressed=true]::before{content:"✓ ";font-weight:bold}
+.ca-native .ca-neg{background:#592f40;border-color:#bf7087}
+.ca-native .ca-neg:hover{background:#78405a;border-color:#ff99b2}`);
+  }
   const answer=element(d,"textarea");answer.style.marginTop="10px";
-  answer.placeholder="反推结果可编辑，确认后写入"+(local?" C04b 局部描述。":" C04 目标描述。");
+  answer.placeholder=generated?"可直接填词，或框选后点「反推选区」。只追加这里的内容，保留已有提示词。":
+    "反推结果可编辑，确认后写入"+(local?" C04b 局部描述。":" C04 目标描述。");
+  if(generated)answer.style.minHeight="64px";
   answer.setAttribute("aria-label","反推结果");
   d.append(foot);
   let img,picture,rect,drag,busy=false,seq=0;
@@ -459,6 +492,7 @@ async function reversePrompt(node,api){
     g.drawImage(img,0,0);
     percent.textContent=Math.round(k*100)+"%";
     ui.view.local.disabled=clear.disabled=!rect||busy;
+    if(generated)run.disabled=busy||!rect;
     readout.textContent="整图  "+img.width+" × "+img.height+" px";
     if(rect){
       const [a,b,w,h]=rect;
@@ -528,11 +562,13 @@ async function reversePrompt(node,api){
   };
   function lock(v){
     busy=v;
-    config.lock(v);
+    config?.lock(v);
     for(const el of bar.querySelectorAll("button,select"))el.disabled=v;
+    for(const el of d.querySelectorAll("footer button,.ca-terms button"))el.disabled=v;
     for(const el of viewBar.querySelectorAll("button"))el.disabled=!img;
     ui.view.local.disabled=clear.disabled=!rect||busy;
-    original.disabled=v||!id;run.disabled=v||!img;answer.disabled=v;
+    if(original)original.disabled=v||!id;
+    run.disabled=v||!img||(generated&&!rect);answer.disabled=v;
   }
   async function decode(blob){
     const url=URL.createObjectURL(blob);
@@ -554,7 +590,7 @@ async function reversePrompt(node,api){
     const token=++seq;
     lock(true);
     try{
-      const saved=restore?await previousCaption():null;
+      const saved=generated?await localGeneration(api,app,stage,input):restore?await previousCaption():null;
       if(token!==seq||!d.open)return;
       const name=saved?.name||file?.name||id;
       let blob=saved?.blob||file;
@@ -566,12 +602,13 @@ async function reversePrompt(node,api){
       }
       const next=saved?.img||await decode(blob);
       if(token!==seq||!d.open)return;
-      img=next;picture={blob,name};drag=null;
+      img=next;picture={blob,name,run:saved?.run};drag=null;
       rect=saved?.rect??null;answer.value=saved?.text??"";cv.setAttribute("aria-label",name);
       if(ui.pan)pan.click();
       ui.view.setSize(img.width,img.height);
-      msg.textContent=saved?"已恢复上次反推 · "+name+"。可调整选区重新反推，或直接编辑结果。":hint;
-    }catch{if(token===seq)msg.textContent="读取图片失败，请另选 2500 万像素以内的参考图。"}
+      msg.textContent=generated?name+" · 滚轮缩放，空格拖动平移。":
+        saved?"已恢复上次反推 · "+name+"。可调整选区重新反推，或直接编辑结果。":hint;
+    }catch(e){if(token===seq)msg.textContent=generated?e.message:"读取图片失败，请另选 2500 万像素以内的参考图。"}
     finally{if(token===seq)lock(false)}
   }
   ref.onchange=async()=>{
@@ -579,10 +616,10 @@ async function reversePrompt(node,api){
     try{await load({file})}finally{ref.value=""}
   };
   async function describe(){
-    if(!img||busy)return;
-    const settings=config.save();
+    if(!img||busy||(generated&&!rect))return;
+    const settings=generated?detailOptions:config.save();
     const snapshot={...picture,rect:rect?.slice()??null};
-    lock(true);msg.textContent=config.name()+" 正在本机识图… 首次加载可能需要几十秒。";
+    lock(true);msg.textContent=(generated?"Qwen":config.name())+" 正在本机识图… 首次加载可能需要几十秒。";
     try{
       const body=await png(preview(img,snapshot.rect||[0,0,img.width,img.height],settings.edge));
       const r=await api.fetchApi("/character_atelier/describe/v2",{
@@ -590,21 +627,41 @@ async function reversePrompt(node,api){
       if(!r.ok)throw Error(r.status===404?"请重启 ComfyUI 后端加载反推功能。":(await r.text()).slice(0,160));
       const {text}=await r.json();
       if(typeof text!=="string"||!text.trim())throw Error("未获得有效的反推结果，请重试。");
+      if(!d.open)return;
+      if(generated){
+        termPicker({box:picks,answer,button},text);
+        msg.textContent="默认选中首项。点击词组增减，也可直接编辑。仅追加文本框内的内容。";
+        return;
+      }
       answer.value=text;
       const stored=await history.save({...snapshot,text});
-      msg.textContent=(stored?"":"本次反推仅在当前页面保留。")+"可先编辑结果，再填入"+target+"。排除项保持原样。";
+      msg.textContent=(stored?"":"本次反推仅在当前页面保留。")+"可先编辑结果，再选择写入位置。";
     }catch(e){msg.textContent=e.message}
     finally{lock(false)}
   }
-  function apply(append){
+  function apply(append,field=target){
     const text=answer.value.trim();
     if(busy||!text)throw Error("请等待反推完成或填写提示词。");
-    const prev=append?value(node,target)?.trim():"";
-    set(node,target,prev?prev+", "+text:text);d.close();
+    if(generated&&(stagePreview(node.graph)?.prompt!==node||input?.value!==id||
+       (picture?.run&&stage.save.caRun!==undefined&&stage.save.caRun!==picture.run)))
+      throw Error("工作流、原图或生成结果已切换，请重新打开。");
+    if(!widget(node,field)||node.inputs?.some(i=>i.name===field&&i.link!=null))
+      throw Error(field+" 不可直接编辑，请检查节点连线。");
+    const prev=value(node,field)||"";
+    let next=text;
+    if(append&&generated)next=appendTerms(prev,text);
+    else if(append&&prev.trim())next=prev.trim()+", "+text;
+    if(next===prev){msg.textContent="这些词已在「"+field+"」中。";return}
+    node.graph?.beforeChange?.();
+    set(node,field,next);
+    node.graph?.afterChange?.();
+    d.close();
   }
-  button(foot,local?"追加到局部描述":"追加到目标",()=>apply(true));
-  button(foot,"替换"+target,()=>apply(false),"primary");
-  await load({restore:true});
+  button(foot,generated?"追加到正向":local?"追加到局部描述":"追加到目标",()=>apply(true),generated?"primary":"");
+  if(widget(node,"额外排除"))button(foot,"追加到反向",()=>apply(true,"额外排除"),generated?"ca-neg":"");
+  if(!generated)button(foot,"替换"+target,()=>apply(false),"primary");
+  if(generated)msg.textContent="正在读取本轮回贴前的局部生成图…";
+  await load({restore:!generated});
 }
 
 async function promptOnly(node,api){
@@ -713,7 +770,7 @@ export function controls(node,name,app,api){
     const goal=widget(node,promptField(node))?.inputEl, negative=widget(node,"额外排除")?.inputEl;
     if(goal)goal.placeholder=name==="AtelierRegionGuide"?"局部描述 · 输入中文、英文或从参考图反推。仅用于蓝色衔接区。":"目标描述 · 写中文、英文或从参考图反推。示例可留空。";
     if(negative)negative.placeholder="额外排除 · 可选，填写不希望出现的内容";
-    btn("图片反推 · 原图 / 参考图",()=>reversePrompt(node,api));
+    btn("图片反推 · 原图 / 参考图",()=>reversePrompt(node,api,app));
     btn("只试提示词 · 可修改英文",()=>promptOnly(node,api));
   }
   if(name==="AtelierSave"||name==="AtelierLayerSave"){

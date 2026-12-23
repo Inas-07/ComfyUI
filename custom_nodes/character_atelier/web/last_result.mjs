@@ -85,21 +85,75 @@ export function installPreviewCache(app,api){
   });
 }
 
-export async function previousBatch(api,app,node,input){
+async function matchingBatch(api,app,node,input,exact){
   const id=node.graph?.id;
-  if(!id||!input||node.caRun===null||node.caOutput)return;
+  if(!id||!input||node.caRun===null)return;
   const data=await service(api);
   const matches=row=>row.kind==="xixi"&&row.workflowId===id&&row.images?.length&&
     row.inputs[primary(row)]?.name===input;
   if(!data.pending.some(matches)&&!data.versions.some(matches))return;
   const viewed=await viewedRun(api,app,data,node);
   const selected=viewed&&[...data.pending,...data.versions].find(r=>r.id===viewed&&matches(r));
+  if(exact&&viewed&&!selected)return;
   const pending=currentRun(data,node);
   const row=selected||(pending&&matches(pending)?pending:data.versions.find(matches));
   if(!row)return;
   const checksum=row.inputs[primary(row)].sha256;
   if(checksum&&(await maskStore(api,input)).key!==checksum)return;
   return row;
+}
+
+export async function previousBatch(api,app,node,input){
+  if(!node.caOutput)return matchingBatch(api,app,node,input,false);
+}
+
+// PreviewImage also displays masks, guide lines and IP-Adapter inputs. Only
+// accept the output port that feeds the local image into AtelierRestore.
+export function stagePreview(graph){
+  const nodes=graph?._nodes||[];
+  const one=type=>{
+    const list=nodes.filter(n=>n.type===type);
+    if(list.length===1)return list[0];
+  };
+  if(!one("AtelierSkinStage")&&!one("AtelierClothStage"))return;
+  const save=one("AtelierSave"),prompt=one("AtelierPrompt"),restore=one("AtelierRestore");
+  if(!save||!prompt||!restore)return;
+  const index=restore.inputs.findIndex(i=>i.name==="局部");
+  if(index<0||restore.inputs[index].link==null)return;
+  const source=restore.getInputNode(index);
+  const port=source?.outputs?.find(o=>o.links?.includes(restore.inputs[index].link));
+  const preview=nodes.find(n=>n.type==="PreviewImage"&&
+    port?.links.includes(n.inputs?.find(i=>i.name==="images")?.link));
+  if(preview)return {save,prompt,preview,restore};
+}
+
+export async function localGeneration(api,app,{save,preview,restore},input){
+  const name=input?.value,graph=save.graph,run=save.caRun;
+  const row=await matchingBatch(api,app,save,name,true);
+  if(!row)throw Error("当前工作流和原图没有匹配的生成记录，请先生成一次。");
+  const history=await versionHistory(api,row).catch(()=>null);
+  let blob;
+  if(history){
+    const {nodes,outputs,saved}=history;
+    const link=nodes[preview.id]?.inputs?.images,local=nodes[restore.id]?.inputs?.局部;
+    if(saved!==String(save.id)||nodes[preview.id]?.class_type!=="PreviewImage"||
+       !Array.isArray(link)||link[0]!==local?.[0]||link[1]!==local?.[1])
+      throw Error("这轮预览与当前局部图连线不符，请重新生成。");
+    const images=outputs[preview.id]?.images;
+    if(images?.length===1&&images[0].type==="temp"){
+      const r=await api.fetchApi(tempPath(images[0]),{cache:"no-store"}).catch(()=>null);
+      if(r?.ok)blob=await r.blob();
+    }
+  }
+  if(!blob){
+    const item=(await readCache(api,row,save))?.[preview.id];
+    if(item?.type==="PreviewImage"&&item.images?.length===1&&item.images[0].startsWith("data:image/png;base64,"))
+      blob=await (await fetch(item.images[0])).blob();
+  }
+  if(!blob)throw Error("这轮局部生成图已失效，未找到匹配的缓存。请重新生成。");
+  if(input.value!==name||save.caRun!==run||save.graph!==graph||graph.id!==row.workflowId||
+     stagePreview(graph)?.preview!==preview)throw Error("生成结果或原图已切换，请重新打开。");
+  return {blob,name:"局部生成图 · "+row.images[0].name,run:row.id};
 }
 
 export function clearRestored(node,resetText=true){

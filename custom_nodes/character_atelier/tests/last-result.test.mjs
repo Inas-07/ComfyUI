@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
-import {clearRestored,collectPreviews,previousBatch,restoreResults} from "../web/last_result.mjs";
+import {clearRestored,collectPreviews,previousBatch,restoreResults,stagePreview,localGeneration} from "../web/last_result.mjs";
 
 const row=(id,created)=>({id,created,kind:"xixi",workflowId:"portrait",primary:"1",
   inputs:[{node:"1",name:"a.png"}],images:[{name:id+".png"}]});
@@ -18,6 +18,52 @@ function fixture(){
   const api={apiURL:path=>path,fetchApi:async()=>json(data)};
   return {node,app,api,data,draft,saved,picture,mask,widget,input:{value:"a.png"}};
 }
+
+test("detail caption uses the exact local output and falls back only to this run's PNG",async()=>{
+  const {node,app,api,data,draft,picture,input}=fixture(),graph=node.graph;
+  const decoder={outputs:[{links:[31,32]},{links:[33]}]};
+  const restore={type:"AtelierRestore",id:17,inputs:[{name:"局部",link:31}],getInputNode:()=>decoder};
+  picture.inputs=[{name:"images",link:33}];
+  const local={type:"PreviewImage",id:47,inputs:[{name:"images",link:32}]};
+  graph._nodes.push({type:"AtelierSkinStage"},{type:"AtelierPrompt"},restore,local);
+  const stage=stagePreview(graph);
+  assert.equal(stage.preview,local);
+  node.caRun=draft.id;
+  node.caOutput={filename:"draft.png"};
+  const nodes={20:{class_type:"AtelierSave"},17:{class_type:"AtelierRestore",inputs:{局部:["82",0]}},
+    47:{class_type:"PreviewImage",inputs:{images:["82",0]}}};
+  const history={status:{completed:true},prompt:[0,"job",nodes],outputs:{
+    20:{atelier_run:[draft.id],images:[node.caOutput]},47:{images:[{type:"temp",filename:"crop.png"}]}}};
+  const cache={run:draft.id,workflowId:graph.id,save:node.id,items:{
+    47:{type:"PreviewImage",images:["data:image/png;base64,Y2FjaGU="]}}};
+  let live=true;
+  api.fetchApi=async path=>{
+    if(path.startsWith("/jobs?"))return json({jobs:[{id:"job",create_time:draft.created}]});
+    if(path==="/history/job")return json({job:history});
+    if(path.startsWith("/view?")){
+      assert.match(path,/filename=crop.png/);
+      return live?new Response("live"):new Response(null,{status:404});
+    }
+    if(path.startsWith("/userdata/"))return json(cache);
+    return json(data);
+  };
+  const load=async()=>(await localGeneration(api,app,stage,input)).blob.text();
+  assert.equal(await load(),"live");
+  live=false;
+  assert.equal(await load(),"cache");
+  nodes[47].inputs.images=["82",1];
+  await assert.rejects(load,/连线/);
+  nodes[47].inputs.images=["82",0];
+  cache.run="other";
+  await assert.rejects(load,/已失效/);
+  node.caRun="other";
+  await assert.rejects(load,/没有匹配/);
+  node.caRun=null;
+  await assert.rejects(load,/没有匹配/);
+  node.caRun=draft.id;
+  input.value="other.png";
+  await assert.rejects(load,/没有匹配/);
+});
 
 test("reopen follows the current E06 batch, its archive and the actual input",async()=>{
   const {node,app,api,data,draft,saved}=fixture();

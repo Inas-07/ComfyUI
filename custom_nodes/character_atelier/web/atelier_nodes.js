@@ -1,7 +1,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { controls, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261223";
-import { installPreviewCache } from "./last_result.mjs?rev=20261222.3";
+import { controls, bindGenerationCaption, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261223.2";
+import { installPreviewCache } from "./last_result.mjs?rev=20261223";
 import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
 import { upgradePromptWiring, fitSkinControls } from "./prompt_upgrade.mjs?skin=2";
 import { installVersionGuard } from "./versions.mjs?rev=20261222.3";
@@ -23,6 +23,7 @@ app.registerExtension({
   async afterConfigureGraph(){
     const graph=app.rootGraph||app.graph;
     bindImageMasks(graph,api);
+    bindGenerationCaption(graph,app,api);
     await syncInputImages(graph,api);
     restorePreviews(graph,app,api);
   },

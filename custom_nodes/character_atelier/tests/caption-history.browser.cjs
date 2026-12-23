@@ -5,6 +5,90 @@ const path=require("node:path");
 const {chromium}=require("playwright");
 const asset=name=>path.resolve(__dirname,"../web",name);
 
+test("a generated crop can add selected terms to either prompt without changing the caption profile",async t=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1350,height:880}});
+  page.setDefaultTimeout(5000);
+  const errors=[],requests=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  page.on("dialog",async d=>{errors.push(d.message());await d.dismiss()});
+  await page.route("**/*",route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(url.pathname==="/")return route.fulfill({contentType:"text/html",body:"<!doctype html><body></body>"});
+    if(/^\/[\w-]+\.mjs$/.test(url.pathname))
+      return route.fulfill({path:asset(url.pathname.slice(1)),contentType:"text/javascript"});
+    if(url.pathname==="/character_atelier/describe/v2"){
+      const body=req.postDataBuffer();
+      requests.push({size:[body.readUInt32BE(16),body.readUInt32BE(20)],
+        settings:JSON.parse(Buffer.from(req.headers()["x-atelier-options"],"base64").toString())});
+      return route.fulfill({json:{text:"black fabric, soft folds, light skin, Black_fabric"}});
+    }
+    if(url.pathname==="/view")return route.fulfill({path:asset("soft.png")});
+    return route.abort();
+  });
+  await page.goto("http://localhost/");
+  await page.evaluate(async()=>{
+    const {controls,bindGenerationCaption}=await import("./controls.mjs");
+    const img=await (await fetch("/view")).blob(),reader=new FileReader();
+    const url=await new Promise(resolve=>{reader.onload=()=>resolve(reader.result);reader.readAsDataURL(img)});
+    const graph={id:"w",change(){}};
+    const api={user:"test",fetchApi:async(path,options)=>{
+      if(path==="/character_atelier/versions")return Response.json({versions:[],pending:[
+        {workflowId:"w",id:"run",kind:"xixi",primary:"1",inputs:[{node:"1",name:"input.png"}],images:[{name:"out.png"}]}]});
+      if(path.startsWith("/jobs?"))return Response.json({jobs:[]});
+      if(path.startsWith("/userdata/"))return Response.json({workflowId:"w",run:"run",save:20,
+        items:{47:{type:"PreviewImage",images:[url]}}});
+      return fetch(path,options);
+    }};
+    const addWidget=function(_,name,value,callback){const w={name,value,callback};this.widgets.push(w);return w};
+    const input={widgets:[{name:"image",value:"input.png"}]};
+    const brush={type:"AtelierAdapterBrush",inputs:[{name:"原图"}],getInputNode:()=>input};
+    const prompt={type:"AtelierPrompt",id:5,graph,properties:{atelierCaption:{engine:"pixai"}},addWidget,
+      setDirtyCanvas(){},widgets:[{name:"目标描述",value:"warm light"},{name:"额外排除",value:"seams"}]};
+    const preview={type:"PreviewImage",id:47,graph,inputs:[{name:"images",link:2}],widgets:[],addWidget};
+    const restore={type:"AtelierRestore",id:17,inputs:[{name:"局部",link:1}],
+      getInputNode:()=>({outputs:[{links:[1,2]}]})};
+    graph._nodes=[brush,prompt,preview,restore,{type:"AtelierSave",graph,id:20,caRun:"run"},{type:"AtelierSkinStage"}];
+    controls(prompt,prompt.type,{},api);
+    bindGenerationCaption(graph,{},api);
+    bindGenerationCaption(graph,{},api);
+    window.openCrop=()=>preview.widgets[0].callback();
+    window.fields=()=>[...prompt.widgets.slice(0,2).map(w=>w.value),prompt.properties,preview.widgets.length];
+  });
+  const dialog=page.locator("dialog[open]");
+  const click=name=>dialog.getByRole("button",{name,exact:true}).click();
+  const answer=dialog.getByLabel("反推结果"),chips=dialog.locator(".ca-terms button");
+  const state=(pos,neg)=>[pos,neg,{atelierCaption:{engine:"pixai"}},1];
+  await page.evaluate(()=>openCrop());
+  assert.equal(await dialog.getByText("反推选区",{exact:true}).isDisabled(),true);
+  await click("全图");
+  const b=await dialog.locator("canvas").boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;
+  await page.mouse.move(x-50,y-60);await page.mouse.down();await page.mouse.move(x+55,y+64);await page.mouse.up();
+  const size=(await dialog.locator(".ca-readout").innerText()).match(/\d+/g).slice(0,2).map(Number);
+  await click("反推选区");
+  await chips.first().waitFor();
+  assert.equal(requests.length,1);
+  assert.deepEqual(requests[0].size,size);
+  assert.equal(requests[0].settings.focus,"custom");
+  assert.equal(await answer.inputValue(),"black fabric");
+  assert.equal(await chips.count(),3);
+  await chips.nth(1).click();
+  assert.equal(await answer.inputValue(),"black fabric, soft folds");
+  await chips.nth(1).click();
+  await click("追加到反向");
+  assert.deepEqual(await page.evaluate(()=>fields()),state("warm light","seams, black fabric"));
+  await page.evaluate(()=>openCrop());
+  assert.equal(await answer.inputValue(),"");
+  await answer.fill("warm_light, fine shading");
+  await click("追加到正向");
+  assert.deepEqual(await page.evaluate(()=>fields()),state("warm light, fine shading","seams, black fabric"));
+  await page.evaluate(()=>openCrop());
+  await answer.fill("discard");await click("关闭");
+  assert.deepEqual(await page.evaluate(()=>fields()),state("warm light, fine shading","seams, black fabric"));
+  assert.deepEqual(errors,[]);
+});
+
 test("C04 restores the last successful source, crop and response together",async t=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
   t.after(()=>browser.close());

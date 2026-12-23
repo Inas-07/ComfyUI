@@ -6,6 +6,53 @@ const profiles={
   fine:{edge:1280,visual:1536,words:170,tokens:480}
 };
 
+// A small crop needs independent phrases that can go into either prompt.
+// Leave the user's full-image model, instructions and last caption untouched.
+export const detailOptions={
+  ...defaults,...profiles.fast,engine:"qwen",focus:"custom",style:"tags",words:24,
+  instruction:"Identify only the central visible object or material in this crop. Give 2 to 5 independent, short English phrases. Include its color with its name, distinctive texture or shape. Omit surrounding objects, people, body parts, backgrounds, style, positions, negations and explanations."
+};
+
+const terms=text=>text.split(/[,，\n]+/).map(s=>s.trim()).filter(Boolean);
+const key=text=>text.toLowerCase().replace(/[_\s]+/g," ");
+
+export function appendTerms(previous,text){
+  const seen=new Set(terms(previous).map(key)),added=[];
+  for(const term of terms(text)){
+    if(seen.has(key(term)))continue;
+    seen.add(key(term));added.push(term);
+  }
+  if(!added.length)return previous;
+  const join=previous.trim()&&!/[,，\n]\s*$/.test(previous)?", ":"";
+  return previous+join+added.join(", ");
+}
+
+export function termPicker({box,answer,button},text){
+  box.replaceChildren();
+  const choices=new Map();
+  // Neighbouring colors and materials often appear after the main subject.
+  // They should never all be excluded by a single click on the negative action.
+  const candidates=terms(text);
+  if(!candidates.length)throw Error("未识别到可用词组，请调整选区重试。");
+  answer.value=candidates[0];
+  function sync(){
+    const selected=new Set(terms(answer.value).map(key));
+    for(const [k,chip] of choices)chip.setAttribute("aria-pressed",String(selected.has(k)));
+  }
+  for(const term of candidates){
+    const k=key(term);
+    if(choices.has(k))continue;
+    const chip=button(box,term,()=>{
+      answer.value=chip.getAttribute("aria-pressed")==="true"?
+        terms(answer.value).filter(t=>key(t)!==k).join(", "):appendTerms(answer.value,term);
+      sync();
+    });
+    choices.set(k,chip);
+  }
+  answer.oninput=sync;
+  sync();
+}
+
 export function captionControls({node,ui,element,button,menu,anima}){
   const {bar,d,msg,cv}=ui;
   const initial={engine:"qwen",focus:node.type==="AtelierRegionGuide"?"detail":"all",style:anima?"sentence":"tags",...defaults,instruction:""};
