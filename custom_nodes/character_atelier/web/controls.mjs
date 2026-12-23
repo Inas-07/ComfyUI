@@ -5,12 +5,12 @@ import {captionHistory,validCaption} from "./caption_history.mjs";
 import {AUTO_SETTINGS,skinPreviewJob} from "./sampling_settings.mjs?rev=20261222";
 import {maskStore,restoreMask,drawingScheme} from "./mask_store.mjs?rev=20261222";
 import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
-import {exchangeControls,seedControls,transferResult,receiveResult} from "./exchange.mjs?rev=20261222.3";
+import {exchangeControls,seedControls,transferResult,receiveResult} from "./exchange.mjs?rev=20261223";
 import {archiveCurrent,service,stageOf} from "./versions.mjs?rev=20261222.3";
 import {restoreResults,clearRestored} from "./last_result.mjs?rev=20261222.3";
 import {registerInputImage,brushTypes,keepAlpha} from "./handoff_inputs.mjs?rev=20261222.3";
 import {createViewport} from "./viewport.mjs";
-import {editLayers,comparisonPeek} from "./layer_panel.mjs?rev=20261222.6";
+import {editLayers,comparisonPeek} from "./layer_panel.mjs?rev=20261223";
 import {standalone,stamp,scopeFor} from "./mask_layers.mjs";
 import {editStageEdges} from "./stage_edges.mjs?rev=20261222.5";
 

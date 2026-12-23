@@ -92,7 +92,8 @@ async function loadLayerData(node,api,{value,find,image,presets},id,img,readOnly
     for(const layer of layers)layer.load(pixels,record?.version);
     if(red?.ink&&ink)ctx(red.ink).drawImage(await image(ink),0,0);
   }
-  if(green)green.allowOverlap=split?value(node,"保护绿色")===false:!single&&record?.allowGreenOverlap===true;
+  if(green)green.allowOverlap=split?node.type==="AtelierAdapterBrush"&&value(node,"保护绿色")!==true:
+    !single&&record?.allowGreenOverlap===true;
   // Keep old snapshots that still use an external band node on their old path.
   const hasSeam=split||(!single&&node.outputs?.some(o=>o.name==="衔接区")&&!find(node,"BoundaryBand"));
   const manual=hasSeam&&record?.seam?.mask?await image("data:image/png;base64,"+record.seam.mask):null;
@@ -148,9 +149,10 @@ export async function editLayers(node,api,helpers,startSmart=false){
   const split=scheme===splitScheme,scope=drawingScope(scheme,scopeFor(node.type));
   const cloth=split&&find(node,"ClothStage"),skin=split&&find(node,"SkinStage");
   const whole=cloth&&value(cloth,"衣物范围")==="整个有效红区";
-  const stageTip=split&&green.allowOverlap?"已关闭绿色保护 · 按红蓝分区重绘，绿色仍可提供参考":
-    cloth?(whole?"整片衣物 · 改红区，蓝色仅引导轮廓，绿色保护原图":"衣缘 · 只改红蓝交叠部分，绿色保护原图"):
-    skin?"皮肤 · 红区补皮肤，蓝带留给衣物，绿色参考并保护":"";
+  const scopeTip=cloth?(whole?"整片衣物 · 改红区，蓝色仅引导轮廓":"衣缘 · 只改红蓝交叠部分"):
+    skin?"皮肤 · 红区补皮肤，蓝带留给衣物":"";
+  const stageTip=split&&green.allowOverlap?(scopeTip||"按红蓝分区重绘")+" · 绿区内也可重绘":
+    scopeTip?scopeTip+(cloth?"，绿色保护原图":"，绿色参考并保护"):"";
   let {store}=dataSource;
   if(green&&!extraction&&!split){
     const saved=single?record?.skinMatch?.source==="saved":value(paletteNode,"来源")==="使用保存值";

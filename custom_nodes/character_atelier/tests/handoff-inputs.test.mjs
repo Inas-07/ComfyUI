@@ -1,21 +1,38 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import {registerInputImage,syncInputImages} from "../web/handoff_inputs.mjs";
 import {setInput} from "../web/exchange.mjs";
 import {stageWorkflow} from "../web/versions.mjs";
 
+test("adapter templates allow green overlap on load and on a fresh handoff",()=>{
+  for(const family of ["IL","ANIMA"])for(const stage of ["skinGen","clothGen"]){
+    const name=stageWorkflow({family},stage);
+    const file=new URL(`../../../user/default/workflows/${name}.json`,import.meta.url);
+    const graph=JSON.parse(readFileSync(file,"utf8"));
+    const brush=graph.nodes.find(n=>n.type==="AtelierAdapterBrush");
+    assert.equal(brush.widgets_values[2],false,name);
+    setInput(graph,"new.png","xixi",{record:{id:"new.png",m:"paint"}});
+    assert.equal(brush.widgets_values[2],false,name);
+  }
+});
+
 test("family-specific continuation preserves the target protection widget",()=>{
   for(const family of ["IL","ANIMA"]){
     assert.equal(stageWorkflow({family},"clothGen"),"clothGen-"+family);
     assert.equal(stageWorkflow({},"clothGen"),"clothGen");
-    const brush={type:"AtelierAdapterBrush",inputs:[{name:"原图",link:1}],widgets_values:["红蓝分区","",true]};
+    const brush={type:"AtelierAdapterBrush",inputs:[{name:"原图",link:1}],widgets_values:["红蓝分区",""]};
     const load={id:1,type:"LoadImage",widgets_values:["original.png"]};
     const stage={type:"AtelierClothStage",widgets_values:["整个有效红区",""]};
     const graph={nodes:[brush,load,stage],links:[[1,1]]};
     const record={id:"new.png",m:"paint"};
     setInput(graph,record.id,"xixi",{record});
-    assert.deepEqual(brush.widgets_values,["红蓝分区",JSON.stringify(record),true]);
+    assert.deepEqual(brush.widgets_values,["红蓝分区",JSON.stringify(record),false]);
     assert.equal(stage.widgets_values[0],"仅红蓝交叠");
+    setInput(graph,record.id,"xixi",{record,protectGreen:true});
+    assert.equal(brush.widgets_values[2],true);
+    setInput(graph,record.id,"xixi",{record});
+    assert.equal(brush.widgets_values[2],true);
     setInput(graph,record.id,"xixi",{record,protectGreen:false});
     assert.equal(brush.widgets_values[2],false);
   }

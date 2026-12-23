@@ -196,7 +196,8 @@ class Brush(Base):
             ink[(skin > 0) | (protected > 0), 3] = 0
         if np.count_nonzero(edit >= 128) < 4:
             if split:
-                raise ValueError("请在可见区域画红色范围。绿色默认锁定，蓝色只能在红区内标出衣缘。")
+                hint = "请避开受保护的绿色。" if protect_green else "绿色可与红色重叠。"
+                raise ValueError(f"请在可见区域画红色范围。{hint}蓝色只能在红区内标出衣缘。")
             if not allow_overlap and np.any((ref > 0) & (np.maximum(m[..., 0], m[..., 1]) >= 128)):
                 raise ValueError("绿色取色区已锁定。要重绘重叠部分，请在绿色层勾选「允许红橙重绘绿区」并应用。")
             raise ValueError("请在原图可见部分画出有效的红色或橙色选区。")

@@ -59,7 +59,7 @@ export function setInput(graph,name,fromKind,carry={}){
   if(load?.type!=="LoadImage")throw Error("目标的原图没有连接到加载图像节点。");
   load.widgets_values[0]=name;
   const stage=graph.nodes.find(n=>["AtelierSkinStage","AtelierClothStage"].includes(n.type));
-  const protect=carry.protectGreen??brush.widgets_values?.[2]??true;
+  const protect=carry.protectGreen??brush.widgets_values?.[2]??false;
   brush.widgets_values=[stage?"红蓝分区":drawingScheme(brush.widgets_values?.[0]),carry.record?JSON.stringify(carry.record):""];
   if(brush.type==="AtelierAdapterBrush")brush.widgets_values.push(protect);
   if(stage){

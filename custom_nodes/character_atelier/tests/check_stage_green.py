@@ -46,7 +46,9 @@ class GreenProtection(unittest.TestCase):
         alpha[:, 6, 10] = 1
         rect = (4, 4, 12, 12, "custom", False)
         local = source[:, 4:16, 4:16]
-        for protect in (False, True):
+        default = ad.AdapterBrush.INPUT_TYPES()["required"]["保护绿色"][1]["default"]
+        self.assertIs(default, False)
+        for protect in (default, True):
             out = ad.AdapterBrush().run(source, alpha, rt.SPLIT, ink, protect)
             self.assertEqual(out[2][0, 6, 10], 0)
             self.assertEqual(out[2][0, 8, 11], 1)

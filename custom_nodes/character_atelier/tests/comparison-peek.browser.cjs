@@ -57,7 +57,10 @@ test("Ctrl + Backquote toggles B02 layers and both E06 layouts once per press",a
     controls(node,node.type,{},api);
     controls(brush,brush.type,{},api);
     node.onExecuted({images:[{type:"output",filename:"b.png"}]});
-    window.greenStage=type=>{
+    window.greenStage=({type,protect})=>{
+      brush.type=protect===undefined?"AtelierBrush":"AtelierAdapterBrush";
+      brush.widgets=brush.widgets.filter(w=>w.name!=="保护绿色");
+      if(protect!==undefined)brush.widgets.push({name:"保护绿色",value:protect});
       brush.graph._nodes=brush.graph._nodes.filter(n=>!["AtelierSkinStage","AtelierClothStage","AtelierSkinReference"].includes(n.type));
       brush.graph._nodes.push({type});
       if(type==="AtelierSkinStage")brush.graph._nodes.push({type:"AtelierSkinReference"});
@@ -158,14 +161,14 @@ test("Ctrl + Backquote toggles B02 layers and both E06 layouts once per press",a
   assert.match(saved.path,/red_blue_masks/);
   assert.ok(saved.record.seam.mask);
   assert.equal(saved.record.skinMatch,undefined);
-  for(const type of ["AtelierSkinStage","AtelierClothStage"]){
-    await page.evaluate(t=>window.greenStage(t),type);
+  for(const type of ["AtelierSkinStage","AtelierClothStage"])for(const protect of [undefined,false,true]){
+    await page.evaluate(opts=>window.greenStage(opts),{type,protect});
     assert.equal(await dialog.locator(".am-card b").last().innerText(),
-      type==="AtelierSkinStage"?"绿色 · 皮肤参考与保护":"绿色 · 保护区");
+      protect!==undefined?"绿色 · 原图参考":type==="AtelierSkinStage"?"绿色 · 皮肤参考与保护":"绿色 · 保护区");
     await dialog.locator(".am-card").nth(1).click();
     await click("全图");
     await toggle();
-    assert.deepEqual(await samples(false),[["","green+red","red","red","","green",""]]);
+    assert.deepEqual(await samples(false),[["",protect===false?"blue+green+red":"green+red","red","red","","green",""]]);
     await click("应用到节点");
     await dialog.waitFor({state:"hidden"});
     const values=await page.evaluate(async()=>{
@@ -179,7 +182,7 @@ test("Ctrl + Backquote toggles B02 layers and both E06 layouts once per press",a
       return [await sample(record.m,72),await sample(record.seam.mask,72),await sample(record.seam.mask,64),record.allowGreenOverlap];
     });
     assert.deepEqual(values[0],[255,0,255,255]);
-    assert.equal(values[1][3],0);
+    assert.equal(values[1][3],protect===false?255:0);
     assert.equal(values[2][3],255);
     assert.equal(values[3],undefined);
   }

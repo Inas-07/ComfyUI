@@ -40,7 +40,7 @@ class AdapterBrush(Brush):
     @classmethod
     def INPUT_TYPES(cls):
         spec = inp(原图="IMAGE", 透明遮罩="MASK", 方案=[SPLIT], 笔迹=multi(),
-                   保护绿色=("BOOLEAN", {"default": True, "tooltip": "关闭时仅允许红区覆盖的绿色参与重绘。取参考仍读完整绿区。"}))
+                   保护绿色=("BOOLEAN", {"default": False, "tooltip": "默认按红蓝分区重绘绿区内的重叠部分。开启后保留绿色原像素，不影响图像参考取样。"}))
         spec["hidden"] = {"graph": "PROMPT", "uid": "UNIQUE_ID"}
         return spec
 

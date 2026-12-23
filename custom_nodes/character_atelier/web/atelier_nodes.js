@@ -1,12 +1,12 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { controls, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261222.6";
+import { controls, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261223";
 import { installPreviewCache } from "./last_result.mjs?rev=20261222.3";
 import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
 import { upgradePromptWiring, fitSkinControls } from "./prompt_upgrade.mjs?skin=2";
 import { installVersionGuard } from "./versions.mjs?rev=20261222.3";
 import { syncInputImages } from "./handoff_inputs.mjs?rev=20261222.3";
-import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261222.3";
+import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261223";
 
 app.registerExtension({
   name: "CharacterAtelier.Native",

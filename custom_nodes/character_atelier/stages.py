@@ -88,7 +88,7 @@ class SkinStage:
             error = "蓝区为空。请在红区内画蓝色，或将衣物范围改为「整个有效红区」。"
         else:
             target = skin
-            error = "没有可补画的皮肤。请保留一块未被蓝色和绿色覆盖的红区。"
+            error = "没有可补画的皮肤。请在有效红区内保留一块未被蓝色覆盖的区域。"
         target = np.minimum(target, valid)
         if not (target >= 128).any():
             raise ValueError(error)
