@@ -21,6 +21,14 @@ class TestVersions(unittest.TestCase):
         node.update(type="AtelierStageComposite", widgets_values=[1, "按选区外扩", 5])
         graph["links"].append([66, 3, 8, 19, 6, "MASK"])
         self.assertEqual(workflow_settings(graph), before)
+        node["widgets_values"] = ["选区羽化", "按选区外扩", 5, "向内", 5, 1]
+        self.assertNotEqual(workflow_settings(graph), before)
+        for mix, method in [(0, "直接回贴"), (.25, "旧版混合"), (1, "旧版混合")]:
+            node["widgets_values"] = [mix, "按选区外扩", 5]
+            slider = workflow_settings(graph)
+            node["widgets_values"] = [method, "按选区外扩", 5, "向内", 5, mix]
+            self.assertEqual(workflow_settings(graph), slider)
+        node["widgets_values"] = [1, "按选区外扩", 5]
         node["widgets_values"][0] = 0
         self.assertNotEqual(workflow_settings(graph), before)
         node["widgets_values"][0] = 1

@@ -4,7 +4,7 @@ import {test} from "node:test";
 import {registerInputImage,syncInputImages} from "../web/handoff_inputs.mjs";
 import {setInput} from "../web/exchange.mjs";
 import {stageWorkflow} from "../web/versions.mjs";
-import {upgradeStageComposite,pasteSummary} from "../web/prompt_upgrade.mjs";
+import {upgradeStageComposite,pasteSummary,syncPasteControls} from "../web/prompt_upgrade.mjs";
 
 test("only matching split composites acquire a single protection wire, keeping B03 and handoff data",()=>{
   for(const family of ["","-IL","-ANIMA"])for(const stage of ["skinGen","clothGen"]){
@@ -28,22 +28,57 @@ test("only matching split composites acquire a single protection wire, keeping B
     assert(merge.pos[1]+merge.size[1]+40<=next.pos[1]);
     if(get(83))assert(next.pos[1]+next.size[1]+40<=get(17).pos[1]);
     merge.widgets_values=[.25,"按选区外扩",9];
+    upgradeStageComposite(graph);
+    assert.deepEqual(merge.widgets_values,["旧版混合","按选区外扩",9,"向内",5,.25]);
     const once=structuredClone(graph);
     upgradeStageComposite(graph);
     assert.deepEqual(graph,once);
     setInput(graph,"new.png","xixi",{record:{id:"new.png",m:"paint"},edges:{id:"new.png"}});
-    assert.deepEqual(merge.widgets_values,[.25,"按选区外扩",9]);
+    assert.deepEqual(merge.widgets_values,once.nodes.find(n=>n.id===19).widgets_values);
     assert.equal(JSON.parse(get(8).widgets_values.at(-1)).id,"new.png");
   }
 });
 
-test("paste explanations flag inactive settings, restricted and expanded direct regions",()=>{
-  const summary=(mix,scope,radius)=>pasteSummary({widgets:[
-    {name:"羽化占比",value:mix},{name:"直贴范围",value:scope},{name:"外扩像素",value:radius}]});
-  assert.match(summary(1,"整个局部框",5),/直贴参数不生效/);
-  assert.match(summary(0,"按选区外扩",0),/仅贴当前选区/);
-  assert.match(summary(.25,"按选区外扩",9),/直贴 75%.*羽化 25%.*9 个原图像素/);
-  assert.match(summary(0,"整个局部框",8),/忽略外扩像素/);
+test("old slider endpoints choose the corresponding mode while wired mixes stay wired",()=>{
+  for(const [ratio,expected,link] of [[0,"直接回贴",null],[1,"选区羽化",null],[1,"旧版混合",33]]){
+    const merge={type:"AtelierStageComposite",title:"自定义名称",inputs:[{name:"羽化占比",link}],
+      widgets_values:[ratio,"整个局部框",12]};
+    upgradeStageComposite({version:.4,nodes:[merge],links:[]});
+    assert.deepEqual(merge.widgets_values,[expected,"整个局部框",12,"向内",5,ratio]);
+    assert.equal(merge.title,"自定义名称");
+  }
+});
+
+test("paste modes retain hidden values and show only active controls on 03 and 19",()=>{
+  const widget=(name,value)=>({name,value,type:typeof value==="string"?"combo":"number"});
+  const stage={type:"AtelierSkinStage",widgets:[widget("羽化",.5),widget("皮肤内羽化",10),widget("采样扩边",8)]};
+  const node={graph:{},inputs:[{name:"回贴范围"}],getInputNode:()=>stage,
+    widgets:[widget("回贴模式","选区羽化"),widget("直贴范围","按选区外扩"),widget("外扩像素",9),
+      widget("羽化方向","双向"),widget("羽化宽度",4),widget("羽化占比",.25)]};
+  const [mode,scope,radius,side,width,mix]=node.widgets;
+  const active=n=>n.widgets.filter(w=>!w.hidden).map(w=>w.name);
+  const check=(keys,message)=>{
+    syncPasteControls(node);
+    assert.deepEqual(active(node),["回贴模式",...keys]);
+    assert.match(pasteSummary(node),message);
+  };
+  check(["羽化方向","羽化宽度"],/内外各过渡 4/);
+  assert.deepEqual(active(stage),["采样扩边"]);
+  mode.value="直接回贴";
+  check(["直贴范围","外扩像素"],/9 个原图像素/);
+  scope.value="整个局部框";
+  check(["直贴范围"],/忽略外扩像素/);
+  scope.value="按选区外扩";radius.value=0;
+  check(["直贴范围","外扩像素"],/仅贴当前选区/);
+  mode.value="旧版混合";
+  check(["直贴范围","外扩像素","羽化占比"],/直贴 75%.*旧羽化 25%/);
+  assert.deepEqual(active(stage),["羽化","皮肤内羽化","采样扩边"]);
+  mix.value=1;
+  check(["羽化占比"],/旧版羽化/);
+  mode.value="选区羽化";
+  check(["羽化方向","羽化宽度"],/内外各过渡 4/);
+  assert.equal(side.type,"combo");assert.equal(width.type,"number");
+  assert.deepEqual(stage.widgets.map(w=>w.value),[.5,10,8]);
 });
 
 test("adapter templates allow green overlap on load and on a fresh handoff",()=>{

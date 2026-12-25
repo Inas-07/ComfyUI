@@ -1,9 +1,24 @@
+const feather="选区羽化",direct="直接回贴",legacy="旧版混合";
+const value=(node,key)=>node.widgets?.find(w=>w.name===key)?.value;
+const linked=(node,key)=>node.inputs?.some(i=>i.name===key&&i.link!=null);
+
+function migratePasteMode(merge){
+  if(!merge.title||["保留原图透明度   ·   仅回贴有效区","19   回贴   ·   0 直贴 / 1 羽化"].includes(merge.title))
+    merge.title="19   回贴   ·   选区羽化与直贴";
+  const values=merge.widgets_values;
+  if(!Array.isArray(values)||values.length!==3||typeof values[0]!=="number")return;
+  const [mix,scope,pixels]=values;
+  const mode=linked(merge,"羽化占比")?legacy:mix===0?direct:mix===1?feather:legacy;
+  merge.widgets_values=[mode,scope,pixels,"向内",5,mix];
+}
+
 // Upgrade only the split workflows' original restore → composite path in memory.
 // Keep B03's widget order (including the saved strokes) and the output links intact.
 export function upgradeStageComposite(graph){
   if(graph?.version!==.4||!Array.isArray(graph.nodes)||!Array.isArray(graph.links))return;
   const node=id=>graph.nodes.find(n=>n.id===id);
   const merge=node(19),stage=node(8),restore=node(17),brush=node(3);
+  for(const n of graph.nodes)if(n.type==="AtelierStageComposite")migratePasteMode(n);
   if(merge?.type!=="AtelierComposite"||merge.inputs?.length!==6||merge.widgets_values?.length||
      !["AtelierSkinStage","AtelierClothStage"].includes(stage?.type)||restore?.type!=="AtelierRestore"||
      !["AtelierBrush","AtelierAdapterBrush"].includes(brush?.type))return;
@@ -21,8 +36,7 @@ export function upgradeStageComposite(graph){
   merge.inputs.push({name:"受保护绿色",type:"MASK",link:id});
   merge.type="AtelierStageComposite";
   (merge.properties??={})["Node name for S&R"]=merge.type;
-  if(!merge.title||merge.title==="保留原图透明度   ·   仅回贴有效区")
-    merge.title="19   回贴   ·   0 直贴 / 1 羽化";
+  migratePasteMode(merge);
   if(merge.size)merge.size[1]=Math.max(merge.size[1],300);
   const preview=node(83);
   if(preview?.type==="PreviewImage"&&preview.pos?.[0]===1812&&preview.pos[1]===1152&&
@@ -30,17 +44,53 @@ export function upgradeStageComposite(graph){
 }
 
 export function pasteSummary(node){
-  const field=name=>node.widgets?.find(w=>w.name===name)?.value;
-  if(node.inputs?.some(i=>["羽化占比","直贴范围","外扩像素"].includes(i.name)&&i.link!=null))
-    return "0 直贴，1 沿用 03 羽化。外接参数以连线输入为准。\n直贴可越过选区，保留受保护绿色和原图透明度。";
-  const percent=Math.round(100*Number(field("羽化占比")??1));
-  if(percent===100)return "当前沿用 03 的羽化和有效范围，直贴参数不生效。\n调低羽化占比可混入直贴结果，调到 0 只用直贴。";
-  const mix=percent===0?"纯直贴":`直贴 ${100-percent}%  ·  03 羽化 ${percent}%`;
-  const radius=field("外扩像素");
-  if(field("直贴范围")==="整个局部框")
+  const mode=value(node,"回贴模式");
+  if(["回贴模式","直贴范围","外扩像素","羽化方向","羽化宽度","羽化占比"].some(k=>linked(node,k)))
+    return "外接参数以连线输入为准。\n回贴止于局部框，保留受保护绿色和原图透明度。";
+  if(mode===feather){
+    const side=value(node,"羽化方向"),width=value(node,"羽化宽度");
+    if(side==="向内")return `从选区边缘向内过渡 ${width} 个原图像素。\n选区外保持原样，窄小选区可调低宽度。`;
+    if(side==="向外")return `选区内完整直贴，向外过渡 ${width} 个原图像素。\n会影响相邻分区，止于局部框，保留受保护绿色。`;
+    return `沿选区边缘内外各过渡 ${width} 个原图像素。\n会影响相邻分区，止于局部框，保留受保护绿色。`;
+  }
+  const percent=mode===legacy?Math.round(100*value(node,"羽化占比")):0;
+  if(percent===100)return "当前沿用 03 的旧版羽化和有效范围。\n调低羽化占比可混入直贴结果。";
+  const mix=percent===0?"纯直贴":`直贴 ${100-percent}%  ·  旧羽化 ${percent}%`;
+  if(value(node,"直贴范围")==="整个局部框")
     return mix+"  ·  整框覆盖，忽略外扩像素。\n会改到选区外的细节，保留受保护绿色和原图透明度。";
+  const radius=value(node,"外扩像素");
   return mix+`  ·  从选区向外贴 ${radius} 个原图像素。\n`+
     (radius>0?"可能覆盖相邻分区，止于局部框，保留受保护绿色。":"仅贴当前选区，选区外保持原样。");
+}
+
+// Hide inactive controls without removing or reordering saved widget values.
+const hidden=new WeakMap();
+function visible(node,name,show){
+  const w=node.widgets?.find(w=>w.name===name);
+  if(!w||linked(node,name))return;
+  if(!show&&!hidden.has(w)){
+    hidden.set(w,{hidden:w.hidden,computeSize:w.computeSize,type:w.type});
+    w.hidden=true;w.type="hidden";w.computeSize=()=>[0,-4];
+  }else if(show&&hidden.has(w)){
+    Object.assign(w,hidden.get(w));hidden.delete(w);
+  }
+}
+
+export function syncPasteControls(node){
+  const mode=value(node,"回贴模式"),external=linked(node,"回贴模式");
+  const old=external||mode===legacy;
+  const useDirect=external||mode===direct||old&&(linked(node,"羽化占比")||value(node,"羽化占比")<1);
+  visible(node,"羽化方向",external||mode===feather);
+  visible(node,"羽化宽度",external||mode===feather);
+  visible(node,"羽化占比",old);
+  visible(node,"直贴范围",useDirect);
+  visible(node,"外扩像素",useDirect&&(linked(node,"直贴范围")||value(node,"直贴范围")!=="整个局部框"));
+  const index=node.inputs?.findIndex(i=>i.name==="回贴范围");
+  const stage=node.graph&&index>=0&&node.getInputNode?.(index);
+  if(stage?.type==="AtelierSkinStage"||stage?.type==="AtelierClothStage"){
+    visible(stage,"羽化",old);
+    visible(stage,"皮肤内羽化",old);
+  }
 }
 
 export function installPasteReadout(node){
@@ -48,6 +98,7 @@ export function installPasteReadout(node){
   box.setAttribute("aria-label","回贴参数说明");
   box.style.cssText="color:#d5eee9;background:#142f33;font:12px/19px 'Microsoft YaHei',sans-serif;white-space:pre-wrap;padding:5px 9px;min-height:48px;border-radius:5px;box-sizing:border-box;pointer-events:none";
   function update(){
+    syncPasteControls(node);
     const text=pasteSummary(node);
     if(box.textContent!==text)box.textContent=text;
   }
@@ -55,6 +106,15 @@ export function installPasteReadout(node){
     serialize:false,hideOnZoom:false,getHeight:()=>48,getMinHeight:()=>48,getMaxHeight:()=>48,onDraw:update
   });
   help.serialize=false;
+  for(const w of node.widgets){
+    if(!["回贴模式","直贴范围","羽化占比"].includes(w.name))continue;
+    const change=w.callback;
+    w.callback=function(...args){
+      const result=change?.apply(this,args);
+      update();node.setDirtyCanvas(true,true);
+      return result;
+    };
+  }
   update();
 }
 

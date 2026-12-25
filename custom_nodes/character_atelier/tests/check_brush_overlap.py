@@ -240,6 +240,65 @@ class OverlapTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"底图不符"):
             SkinStage().run(*args,手绘边缘=json.dumps({**saved,"size":[50,32]}))
 
+    def test_feather_uses_the_final_partition_even_when_the_old_gate_is_solid(self):
+        from atelier_overlap.stages import StageComposite, FEATHER, FULL_CROP, INWARD, OUTWARD, BOTH
+        # A straight blue seam running through the middle of a fully selected red area.
+        rgb = torch.zeros_like(self.image)
+        target = torch.zeros_like(self.transparent)
+        target[:, 4:28, 8:24] = 1
+        rect = (4, 2, 40, 28, "custom", False)
+        green = torch.zeros_like(target)
+        node = StageComposite()
+        ramps = {}
+        for direction in (INWARD, OUTWARD, BOTH):
+            args = rgb, self.transparent, 1-rgb, torch.ones_like(target), target, rect, green
+            result = node.run(*args, 回贴模式=FEATHER, 羽化方向=direction, 羽化宽度=5)
+            other = node.run(*args[:3], torch.zeros_like(target), *args[4:],
+                             0., FULL_CROP, 90, FEATHER, direction, 5)
+            self.assertTrue(torch.equal(result[0], other[0]))
+            ramp = rt.byte(result[1])[16, 17:31, 0].astype(int)
+            self.assertEqual((ramp[0], ramp[-1]), (255, 0))
+            self.assertTrue((np.diff(ramp) <= 0).all())
+            self.assertLess(np.abs(np.diff(ramp)).max(), 85)
+            ramps[direction] = ramp
+        self.assertTrue((ramps[INWARD][7:] == 0).all())
+        self.assertTrue((ramps[OUTWARD][:7] == 255).all())
+        self.assertTrue((ramps[BOTH][:7] + ramps[BOTH][7:][::-1] == 255).all())
+        self.assertTrue(0 < ramps[BOTH][7] < 128 < ramps[BOTH][6] < 255)
+
+    def test_directional_feather_respects_locks_holes_and_crop(self):
+        from atelier_overlap.stages import StageComposite, FEATHER, INWARD, OUTWARD, BOTH, feather_selection
+        # A diagonal with a hole, a green lock and an adjacent fully transparent pixel.
+        y,x = np.indices(self.src.shape[:2])
+        selection = (x+y < 39) & (x+y >= 23)
+        selection[14:18, 13:16] = False
+        target = rt.tensor(selection.astype(np.uint8)*255)
+        protected = torch.zeros_like(target)
+        protected[:, 12, 18] = .2
+        self.transparent[:, 12, 19] = 1
+        self.transparent[:, 16, 17] = .4
+        crop = (x>=8)&(x<34)&(y>=7)&(y<26)
+        allowed = crop & (rt.byte(protected)==0) & (rt.byte(self.transparent)<255)
+        args = (self.image, self.transparent, torch.zeros_like(self.image), target*0,
+                target, (8,7,26,19,"custom",False), protected)
+        for direction in (INWARD, OUTWARD, BOTH):
+            rgba, rgb = StageComposite().run(*args, 回贴模式=FEATHER, 羽化方向=direction, 羽化宽度=3)
+            pixels = rt.byte(rgb)
+            np.testing.assert_array_equal(rt.byte(rgba)[...,3],255-rt.byte(self.transparent))
+            np.testing.assert_array_equal(pixels[~allowed],self.src[~allowed])
+            if direction == INWARD:
+                np.testing.assert_array_equal(pixels[~selection],self.src[~selection])
+            if direction == OUTWARD:
+                self.assertFalse(pixels[selection & allowed].any())
+            if direction != INWARD:
+                self.assertLess(pixels[15,15,0],self.src[15,15,0])
+        for full in (True,False):
+            weights = feather_selection(np.full((6,7),full),BOTH,5)
+            self.assertTrue((weights == int(full)*255).all())
+        for direction,width in [(BOTH,0),(BOTH,513),("unknown",3)]:
+            with self.assertRaises(ValueError):
+                feather_selection(selection,direction,width)
+
     def test_stage_paste_endpoints_midpoint_and_protection(self):
         from atelier_overlap.stages import StageComposite, EXPANDED, FULL_CROP
         target = torch.zeros_like(self.transparent)
@@ -270,7 +329,7 @@ class OverlapTests(unittest.TestCase):
                 torch.testing.assert_close(mixed[0], .25*old[0] + .75*direct[0], atol=1/255, rtol=0)
 
     def test_stage_expands_only_the_direct_target_in_source_pixels(self):
-        from atelier_overlap.stages import StageComposite, EXPANDED, FULL_CROP
+        from atelier_overlap.stages import StageComposite, EXPANDED, FULL_CROP, DIRECT
         target = torch.zeros_like(self.transparent)
         target[0, 14, 19] = 1
         blank = torch.zeros_like(target)
@@ -283,6 +342,8 @@ class OverlapTests(unittest.TestCase):
             for mode in (EXPANDED, FULL_CROP):
                 with self.subTest(radius=radius, mode=mode):
                     _, rgb = node.run(*args, 0., mode, radius)
+                    _, explicit = node.run(*args, 1., mode, radius, DIRECT)
+                    self.assertTrue(torch.equal(rgb, explicit))
                     expected = crop if mode == FULL_CROP else crop & (np.hypot(y-14, x-19) <= radius)
                     np.testing.assert_array_equal(np.all(rt.byte(rgb)==0, axis=2), expected)
         for r in (-1, 1.5, 513):

@@ -60,6 +60,13 @@ def workflow_settings(graph):
              for n in graph["nodes"] if n["type"] not in ("Note", "MarkdownNote")}
     links = {(str(src), out, str(dst), slot)
              for _, src, out, dst, slot, *_ in graph.get("links", [])}
+    # Only direct pastes and legacy mixes reproduce the old slider's result.
+    # Keep the new contour feather distinct, even when the old mix was 100%.
+    for key, (name, mode, controls) in nodes.items():
+        if name == "AtelierStageComposite" and isinstance(controls, list) and len(controls) == 6:
+            method, scope, pixels, _, _, mix = controls
+            if method in ("直接回贴", "旧版混合"):
+                nodes[key] = (name, mode, [0 if method == "直接回贴" else mix, scope, pixels])
     # The in-memory upgrade of the split templates must still match old #27 previews.
     if (nodes.get("19", (None,))[0] == "AtelierStageComposite"
             and nodes["19"][2] == [1, "按选区外扩", 5] and nodes.get("8", (None,))[0] in STAGES):

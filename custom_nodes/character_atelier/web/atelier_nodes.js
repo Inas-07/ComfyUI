@@ -3,7 +3,7 @@ import { api } from "../../scripts/api.js";
 import { controls, bindGenerationCaption, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261225";
 import { installPreviewCache } from "./last_result.mjs?rev=20261223";
 import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
-import { upgradePromptWiring, fitSkinControls, upgradeStageComposite, installPasteReadout } from "./prompt_upgrade.mjs?skin=3";
+import { upgradePromptWiring, fitSkinControls, upgradeStageComposite, installPasteReadout, syncPasteControls } from "./prompt_upgrade.mjs?skin=4";
 import { installVersionGuard } from "./versions.mjs?rev=20261222.3";
 import { syncInputImages } from "./handoff_inputs.mjs?rev=20261222.3";
 import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261223";
@@ -24,6 +24,7 @@ app.registerExtension({
   },
   async afterConfigureGraph(){
     const graph=app.rootGraph||app.graph;
+    if(stageCompositeAvailable)for(const n of graph._nodes)if(n.type==="AtelierStageComposite")syncPasteControls(n);
     bindImageMasks(graph,api);
     bindGenerationCaption(graph,app,api);
     await syncInputImages(graph,api);
@@ -55,13 +56,13 @@ app.registerExtension({
   },
   async beforeRegisterNodeDef(type, data) {
     if (!data.name.startsWith("Atelier")) return;
-    if(data.name==="AtelierStageComposite")stageCompositeAvailable=true;
+    if(data.name==="AtelierStageComposite")stageCompositeAvailable=!!data.input?.optional?.回贴模式;
     const old = type.prototype.onNodeCreated;
     type.prototype.onNodeCreated = function (...args) {
       const result = old?.apply(this, args);
       controls(this, data.name, app, api);
       if(data.name==="AtelierSettings")settingsReadout(this,data,api,app);
-      if(data.name==="AtelierStageComposite")installPasteReadout(this);
+      if(data.name==="AtelierStageComposite"&&stageCompositeAvailable)installPasteReadout(this);
       return result;
     };
   }

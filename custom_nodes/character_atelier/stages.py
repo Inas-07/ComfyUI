@@ -16,6 +16,8 @@ CANNY = "Canny SDXL"
 EXPANDED = "按选区外扩"
 FULL_CROP = "整个局部框"
 MAX_EXPANSION = 512
+FEATHER, DIRECT, LEGACY = "选区羽化", "直接回贴", "旧版混合"
+INWARD, OUTWARD, BOTH = "向内", "向外", "双向"
 
 
 class StageModel(ModelLoader):
@@ -75,10 +77,10 @@ class SkinStage:
                         周边留白=("INT", {"default":28 if cls.clothing else 144,"min":0,"max":512,
                                        "tooltip":"裁切时在选区周围保留的原图像素。0 自动裁切。局部框也是 19 回贴的最大范围。"}),
                         羽化=("FLOAT", {"default":.5,"min":0.,"max":12.,"step":.5,
-                                      "tooltip":"原选区边缘的羽化宽度。直贴或混合请调 19 的「羽化占比」。"}))
+                                      "tooltip":"仅用于 19 的旧版混合。新羽化的方向和宽度在 19 设置。"}))
         if not cls.clothing:
             required.update(皮肤内羽化=("INT",{"default":10,"min":0,"max":24,
-                                          "tooltip":"皮肤交界向内过渡的原图像素数，遇到线条自动缩窄。0 关闭。19 纯直贴时不生效。"}),
+                                          "tooltip":"仅用于 19 的旧版混合。平滑交界向内过渡，遇到线条自动缩窄。0 关闭。"}),
                             采样扩边=("INT",{"default":8,"min":0,"max":32,
                                         "tooltip":"扩大模型生成范围，单位为局部图像素。回贴外扩请在 19 单独设置。"}))
         required["手绘边缘"] = multi()
@@ -132,30 +134,72 @@ class ClothStage(SkinStage):
     clothing = True
 
 
+def direct_selection(selected, scope, radius):
+    if scope == FULL_CROP:
+        return np.ones(selected.shape, dtype=bool)
+    if scope != EXPANDED:
+        raise ValueError("请选择有效的直贴范围。")
+    if type(radius) is not int or not 0 <= radius <= MAX_EXPANSION:
+        raise ValueError(f"外扩像素须为 0 到 {MAX_EXPANSION} 的整数。")
+    if not radius:
+        return selected
+    distance = cv2.distanceTransform((~selected).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    return distance <= radius
+
+
+def feather_selection(selected, direction, width):
+    """One smooth transition across the final stage contour, in original pixels."""
+    if direction not in (INWARD, OUTWARD, BOTH):
+        raise ValueError("请选择向内、向外或双向羽化。")
+    if type(width) is not int or not 1 <= width <= MAX_EXPANSION:
+        raise ValueError(f"羽化宽度须为 1 到 {MAX_EXPANSION} 的整数。")
+    if not selected.any() or selected.all():
+        return selected.astype(np.float32) * 255
+
+    # Pixel centres adjacent to the boundary are half a pixel from it. Smooth
+    # the distance field to reduce stair steps along diagonals before fading.
+    def distance(region):
+        return cv2.distanceTransform(region.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+
+    signed = np.where(selected, distance(selected) - .5, .5 - distance(~selected))
+    smooth = cv2.GaussianBlur(signed, (0, 0), .65, borderType=cv2.BORDER_REPLICATE)
+    inner = 0 if direction == OUTWARD else width
+    outer = 0 if direction == INWARD else width
+    t = np.clip((smooth + outer) / (inner + outer), 0, 1)
+    t[signed <= -outer] = 0
+    t[signed >= inner] = 1
+    return 255 * t * t * (3 - 2*t)
+
+
 class StageComposite(Composite):
-    """Mix the two paste masks after sampling, in original-image coordinates."""
+    """Composite the decoded crop without changing the upstream sampler."""
     CATEGORY = SkinStage.CATEGORY
-    DESCRIPTION = "回贴时混合直贴与 03 的羽化结果。仅改变合成，保留原图透明度和受保护绿色。"
+    DESCRIPTION = "按最终选区羽化或直贴。所有模式都在局部框内合成，保留原图透明度及受保护绿色。"
 
     @classmethod
     def INPUT_TYPES(cls):
         spec = super().INPUT_TYPES()
-        spec["required"].update(
-            受保护绿色=("MASK",),
-            羽化占比=("FLOAT", {"default": 1., "min": 0., "max": 1., "step": .05, "display": "slider",
-                              "tooltip": "0 直接回贴，1 沿用 03 的羽化和有效范围。中间值混合两种结果。"}),
+        spec["required"]["受保护绿色"] = ("MASK",)
+        # Older API graphs omit the mode and pass only the three legacy controls.
+        spec["optional"] = dict(
+            回贴模式=([FEATHER, DIRECT, LEGACY], {
+                "tooltip": "选区羽化按本阶段实际边界平滑过渡。直接回贴保留生成像素。旧版混合可复现原占比设置。"}),
             直贴范围=([EXPANDED, FULL_CROP], {
-                "tooltip": "羽化占比小于 1 时生效。按选区外扩只增加指定宽度，整个局部框会覆盖框内的周边细节。"}),
+                "tooltip": "按选区外扩只增加指定宽度。整个局部框覆盖周边留白，忽略外扩像素。"}),
             外扩像素=("INT", {"default": 5, "min": 0, "max": MAX_EXPANSION, "step": 1,
-                              "tooltip": "仅用于按选区外扩。0 只贴当前选区。按原图像素向外增加，可能覆盖相邻分区，最多到局部框边缘。"}))
+                              "tooltip": "仅用于按选区外扩。0 只贴当前选区。正值按原图像素向外增加，可能覆盖相邻分区。"}),
+            羽化方向=([INWARD, OUTWARD, BOTH], {
+                "tooltip": "向内只在选区内过渡。向外完整保留区内生成结果，在区外过渡。双向在边界两侧过渡。"}),
+            羽化宽度=("INT", {"default": 5, "min": 1, "max": MAX_EXPANSION, "step": 1,
+                              "tooltip": "从最终选区边缘算起的原图像素数。双向时内外各用此宽度。宽度过大可能淡化细小选区。"}),
+            羽化占比=("FLOAT", {"default": 1., "min": 0., "max": 1., "step": .05, "display": "slider",
+                              "tooltip": "仅用于旧版混合。0 直贴，1 使用 03 旧羽化结果，中间值按比例混合。"}))
         return spec
 
     def run(self, 原图, 透明遮罩, 校色后, 回贴范围, 修改范围, 回贴位置, 受保护绿色,
-            羽化占比=1., 直贴范围=EXPANDED, 外扩像素=5):
-        if not 0 <= 羽化占比 <= 1 or 直贴范围 not in (EXPANDED, FULL_CROP):
-            raise ValueError("请检查羽化占比和直贴范围。")
-        if type(外扩像素) is not int or not 0 <= 外扩像素 <= MAX_EXPANSION:
-            raise ValueError(f"外扩像素须为 0 到 {MAX_EXPANSION} 的整数。")
+            羽化占比=1., 直贴范围=EXPANDED, 外扩像素=5, 回贴模式=LEGACY, 羽化方向=INWARD, 羽化宽度=5):
+        if 回贴模式 not in (FEATHER, DIRECT, LEGACY):
+            raise ValueError("请选择有效的回贴模式。")
         rgb = byte(原图)
         alpha = 255 - mask8(透明遮罩, rgb.shape)
         x, y, w, h = 回贴位置[:4]
@@ -164,18 +208,21 @@ class StageComposite(Composite):
             raise ValueError("局部还原图或回贴位置与原图不匹配。")
         box = np.s_[y:y+h, x:x+w]
         target = mask8(修改范围, rgb.shape)[box]
-        weight = np.minimum(mask8(回贴范围, rgb.shape)[box], target)
-        if 羽化占比 < 1:
-            # Measure the radius from the active stage's original, unfeathered selection.
-            direct = target > 0
-            if 直贴范围 == FULL_CROP:
-                direct.fill(1)
-            elif 外扩像素:
-                distance = cv2.distanceTransform((~direct).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-                direct = distance <= 外扩像素
-            weight = weight.astype(float) * 羽化占比 + direct * (255. * (1 - 羽化占比))
-        protected = mask8(受保护绿色, rgb.shape)[box] > 0
-        weight[protected | (alpha[box] == 0)] = 0
+        protected = (mask8(受保护绿色, rgb.shape)[box] > 0) | (alpha[box] == 0)
+        if 回贴模式 == FEATHER:
+            # B03's legacy gate follows the union of red and blue. Using it
+            # here would cut off the transition across their shared boundary.
+            weight = feather_selection((target > 0) & ~protected, 羽化方向, 羽化宽度)
+        elif 回贴模式 == DIRECT:
+            weight = direct_selection(target > 0, 直贴范围, 外扩像素) * 255.
+        else:
+            if not 0 <= 羽化占比 <= 1:
+                raise ValueError("请检查羽化占比。")
+            weight = np.minimum(mask8(回贴范围, rgb.shape)[box], target)
+            if 羽化占比 < 1:
+                direct = direct_selection(target > 0, 直贴范围, 外扩像素)
+                weight = weight.astype(float) * 羽化占比 + direct * (255. * (1 - 羽化占比))
+        weight[protected] = 0
         blend(rgb[box], byte(校色后[:, y:y+h, x:x+w]), weight)
         return tensor(np.dstack((rgb, alpha))), tensor(rgb)
 
@@ -195,5 +242,5 @@ class EdgePreview(PreviewImage):
 
 
 NODES = [(StageModel,"分步重绘 · 选择底模"), (SkinStage,"skinGen · 皮肤选区与轮廓"),
-         (StageComposite,"分步回贴 · 0 直贴 / 1 羽化"),
+         (StageComposite,"分步回贴 · 选区羽化与直贴"),
          (ClothStage,"clothGen · 衣料选区与轮廓"), (EdgePreview,"边缘图与预览坐标")]
