@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { controls, bindGenerationCaption, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261223.2";
+import { controls, bindGenerationCaption, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261225";
 import { installPreviewCache } from "./last_result.mjs?rev=20261223";
 import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
 import { upgradePromptWiring, fitSkinControls } from "./prompt_upgrade.mjs?skin=2";

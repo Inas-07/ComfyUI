@@ -104,6 +104,7 @@ export function captionControls({node,ui,element,button,menu,anima}){
     note.textContent=qwen?"精度预设调整前四项。视觉上限越高，耗时和显存占用可能越高。词数是提示目标，输出 Token 是硬限制。":
       pixai?"输出通用与画风标签，按置信度排序。降低通用阈值可增加候选。输入在本机按比例处理至 1008 像素。":
       (combo?"先由 PixAI 识别标签，再由 ToriiGate 参考标签生成英文描述。":"ToriiGate 使用专用描述格式，输出英文自然语言。");
+    expand(!qwen||focus.value==="custom");
   }
   const normalHeight=cv.style.height;
   function expand(open){
@@ -127,7 +128,7 @@ export function captionControls({node,ui,element,button,menu,anima}){
   }
   engine.onchange=()=>{
     if(engine.value!=="qwen"&&fields.edge.valueAsNumber===768)fields.edge.value=1008;
-    detect();showEngine();expand(true);
+    detect();showEngine();
   };
   format.onchange=()=>{
     fields.tokens.value=format.value==="long"?600:220;detect();
@@ -155,7 +156,7 @@ export function captionControls({node,ui,element,button,menu,anima}){
     }
     return opts;
   }
-  assign({...initial,...node.properties.atelierCaption});expand(focus.value==="custom"||engine.value!=="qwen");
+  assign({...initial,...node.properties.atelierCaption});
   return {save,lock(v){box.disabled=v},name:()=>engine.selectedOptions[0].textContent};
 }
 

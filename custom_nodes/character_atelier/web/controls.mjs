@@ -1,6 +1,6 @@
 import {validTones,memoryKey} from "./skin_match.mjs";
 import {smartPicker,preview,png} from "./selection.mjs";
-import {captionControls,encodeOptions,detailOptions,termPicker,appendTerms} from "./caption.mjs?prompts=4";
+import {captionControls,encodeOptions,detailOptions,termPicker,appendTerms} from "./caption.mjs?prompts=5";
 import {captionHistory,validCaption} from "./caption_history.mjs";
 import {AUTO_SETTINGS,skinPreviewJob} from "./sampling_settings.mjs?rev=20261222";
 import {maskStore,restoreMask,drawingScheme} from "./mask_store.mjs?rev=20261222";

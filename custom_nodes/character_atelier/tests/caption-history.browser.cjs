@@ -89,12 +89,12 @@ test("a generated crop can add selected terms to either prompt without changing 
   assert.deepEqual(errors,[]);
 });
 
-test("C04 restores the last successful source, crop and response together",async t=>{
+async function captionDialog(t){
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1540,height:940}});
   page.setDefaultTimeout(5000);
-  let source="soft.png",response="blue trim",submitted;
+  const server={source:"soft.png",response:"blue trim"};
   const errors=[];
   page.on("pageerror",error=>errors.push(error.message));
   page.on("dialog",async d=>{errors.push(d.message());await d.dismiss()});
@@ -103,10 +103,10 @@ test("C04 restores the last successful source, crop and response together",async
     if(url.pathname==="/")return route.fulfill({contentType:"text/html",body:"<!doctype html><body></body>"});
     if(/^\/[\w-]+\.mjs$/.test(url.pathname))
       return route.fulfill({path:asset(url.pathname.slice(1)),contentType:"text/javascript"});
-    if(url.pathname==="/view")return route.fulfill({path:asset(source)});
+    if(url.pathname==="/view")return route.fulfill({path:asset(server.source)});
     if(url.pathname==="/character_atelier/describe/v2"){
-      submitted=req.postDataBuffer();
-      return response===null?route.fulfill({status:500,body:"failed"}):route.fulfill({json:{text:response}});
+      server.submitted=req.postDataBuffer();
+      return server.response===null?route.fulfill({status:500,body:"failed"}):route.fulfill({json:{text:server.response}});
     }
     return route.abort();
   });
@@ -131,6 +131,47 @@ test("C04 restores the last successful source, crop and response together",async
   const dialog=page.locator("dialog.ca-native[open]");
   const open=(index=0)=>page.evaluate(i=>nodes[i].widgets.find(w=>w.name.startsWith("图片反推")).callback(),index);
   const click=name=>dialog.getByRole("button",{name,exact:true}).click();
+  return {page,server,errors,mount,dialog,open,click};
+}
+
+test("C04 returns to the compact Qwen controls after switching caption models",async t=>{
+  const {page,errors,mount,dialog,open,click}=await captionDialog(t);
+  await mount();await open();
+  const engine=dialog.getByLabel("反推模型"),focus=dialog.getByLabel("反推内容");
+  const toggle=dialog.getByRole("button",{name:"反推参数"}),box=dialog.locator(".ca-caption-options");
+  const format=dialog.getByLabel("ToriiGate 描述长度"),threshold=dialog.locator('[name="threshold"]');
+  const height=()=>dialog.locator("canvas").evaluate(c=>c.style.height);
+  const fullHeight=await height();
+  assert.equal(await box.isVisible(),false);
+  for(const model of ["torii","pixai","hybrid"]){
+    await engine.selectOption(model);
+    assert.equal(await box.isVisible(),true);
+    assert.equal(await format.isVisible(),model!=="pixai");
+    assert.equal(await threshold.isVisible(),model!=="torii");
+    assert.equal(await focus.isVisible(),false);
+    await engine.selectOption("qwen");
+    assert.equal(await box.isVisible(),false);
+    assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+    assert.equal(await height(),fullHeight);
+    assert.equal(await focus.isVisible(),true);
+    assert.equal(await format.isVisible(),false);
+  }
+  await toggle.click();
+  assert.equal(await dialog.locator('[name="words"]').isVisible(),true);
+  assert.equal(await threshold.isVisible(),false);
+  await focus.selectOption("custom");
+  const instruction=box.locator('input[type="text"]');
+  await instruction.fill("show textures");
+  await engine.selectOption("hybrid");await engine.selectOption("qwen");
+  assert.equal(await instruction.isVisible(),true);
+  assert.equal(await instruction.inputValue(),"show textures");
+  await click("关闭");
+  assert.deepEqual(await page.evaluate(()=>nodes[0].properties),{});
+  assert.deepEqual(errors,[]);
+});
+
+test("C04 restores the last successful source, crop and response together",async t=>{
+  const {page,server,errors,mount,dialog,open,click}=await captionDialog(t);
   const answer=dialog.getByLabel("反推结果"),canvas=dialog.locator("canvas");
   const readout=()=>dialog.locator(".ca-readout").innerText();
   const pixels=()=>canvas.evaluate(c=>c.toDataURL());
@@ -147,6 +188,7 @@ test("C04 restores the last successful source, crop and response together",async
   const crop=await readout(),selected=await pixels();
   assert.match(crop,/选区/);
   await run();
+  const {submitted}=server;
   assert.deepEqual([submitted.readUInt32BE(16),submitted.readUInt32BE(20)],crop.match(/\d+/g).slice(0,2).map(Number));
   assert.equal(await answer.inputValue(),"blue trim");
   await click("取消框选");await answer.fill("edited");await click("追加到目标");
@@ -158,13 +200,13 @@ test("C04 restores the last successful source, crop and response together",async
   assert.equal(await answer.inputValue(),"blue trim");
   await click("选区放大");await click("当前立绘");await ready();
   assert.match(await readout(),/整图/);assert.equal(await answer.inputValue(),"");
-  response=null;await run();await click("关闭");
+  server.response=null;await run();await click("关闭");
   await open(1);assert.equal(await answer.inputValue(),"");await click("关闭");
   await open();assert.equal(await readout(),crop);assert.equal(await answer.inputValue(),"blue trim");
   await click("当前立绘");await ready();
-  response="full image";await run();
+  server.response="full image";await run();
   const full=await pixels();
-  await click("关闭");source="satin.png";
+  await click("关闭");server.source="satin.png";
   await mount();await open();
   assert.equal(await pixels(),full);assert.equal(await answer.inputValue(),"full image");
   assert.match(await readout(),/整图/);await click("关闭");
@@ -187,7 +229,7 @@ test("C04 restores the last successful source, crop and response together",async
   await open();
   assert.equal(await dialog.getByRole("button",{name:"开始反推"}).isDisabled(),true);
   await dialog.locator("input[type=file]").setInputFiles(asset("soft.png"));await ready();
-  response="temporary";await run();await click("关闭");
+  server.response="temporary";await run();await click("关闭");
   await open();assert.equal(await answer.inputValue(),"temporary");assert.equal(await pixels(),full);
   assert.deepEqual(errors,[]);
 });
