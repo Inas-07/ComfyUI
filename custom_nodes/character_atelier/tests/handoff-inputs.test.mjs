@@ -4,6 +4,47 @@ import {test} from "node:test";
 import {registerInputImage,syncInputImages} from "../web/handoff_inputs.mjs";
 import {setInput} from "../web/exchange.mjs";
 import {stageWorkflow} from "../web/versions.mjs";
+import {upgradeStageComposite,pasteSummary} from "../web/prompt_upgrade.mjs";
+
+test("only matching split composites acquire a single protection wire, keeping B03 and handoff data",()=>{
+  for(const family of ["","-IL","-ANIMA"])for(const stage of ["skinGen","clothGen"]){
+    const file=new URL(`../../../user/default/workflows/${stage}${family}.json`,import.meta.url);
+    const graph=JSON.parse(readFileSync(file,"utf8"));
+    const get=id=>graph.nodes.find(n=>n.id===id);
+    const before=structuredClone(get(8)),links=structuredClone(graph.links);
+    const custom=structuredClone(graph);
+    custom.links.find(l=>l[3]===19&&l[4]===2)[1]=18;
+    const unchanged=structuredClone(custom);
+    upgradeStageComposite(custom);
+    assert.deepEqual(custom,unchanged);
+    upgradeStageComposite(graph);
+    const merge=get(19),port=family?8:2;
+    assert.equal(merge.type,"AtelierStageComposite");
+    assert.deepEqual(get(8),before);
+    assert.deepEqual(graph.links,[...links,[graph.last_link_id,3,port,19,6,"MASK"]]);
+    assert.equal(merge.inputs[6].link,graph.last_link_id);
+    assert.equal(get(3).outputs[port].links.at(-1),graph.last_link_id);
+    const next=get(83)||get(17);
+    assert(merge.pos[1]+merge.size[1]+40<=next.pos[1]);
+    if(get(83))assert(next.pos[1]+next.size[1]+40<=get(17).pos[1]);
+    merge.widgets_values=[.25,"按选区外扩",9];
+    const once=structuredClone(graph);
+    upgradeStageComposite(graph);
+    assert.deepEqual(graph,once);
+    setInput(graph,"new.png","xixi",{record:{id:"new.png",m:"paint"},edges:{id:"new.png"}});
+    assert.deepEqual(merge.widgets_values,[.25,"按选区外扩",9]);
+    assert.equal(JSON.parse(get(8).widgets_values.at(-1)).id,"new.png");
+  }
+});
+
+test("paste explanations flag inactive settings, restricted and expanded direct regions",()=>{
+  const summary=(mix,scope,radius)=>pasteSummary({widgets:[
+    {name:"羽化占比",value:mix},{name:"直贴范围",value:scope},{name:"外扩像素",value:radius}]});
+  assert.match(summary(1,"整个局部框",5),/直贴参数不生效/);
+  assert.match(summary(0,"按选区外扩",0),/仅贴当前选区/);
+  assert.match(summary(.25,"按选区外扩",9),/直贴 75%.*羽化 25%.*9 个原图像素/);
+  assert.match(summary(0,"整个局部框",8),/忽略外扩像素/);
+});
 
 test("adapter templates allow green overlap on load and on a fresh handoff",()=>{
   for(const family of ["IL","ANIMA"])for(const stage of ["skinGen","clothGen"]){

@@ -22,7 +22,7 @@ export async function localPreview(api,row){
   const {nodes,outputs,saved}=history;
   const upstream=(node,input)=>nodes[node?.inputs[input]?.[0]];
   const composite=upstream(nodes[saved],"images");
-  if(composite?.class_type!=="AtelierComposite")return;
+  if(!["AtelierComposite","AtelierStageComposite"].includes(composite?.class_type))return;
   let step=upstream(composite,"校色后");
   if(step?.class_type==="AtelierSkinMatch")step=upstream(step,"回贴前");
   if(step?.class_type==="AtelierRedFinish")step=upstream(step,"待处理");

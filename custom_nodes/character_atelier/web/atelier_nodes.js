@@ -3,16 +3,18 @@ import { api } from "../../scripts/api.js";
 import { controls, bindGenerationCaption, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261225";
 import { installPreviewCache } from "./last_result.mjs?rev=20261223";
 import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
-import { upgradePromptWiring, fitSkinControls } from "./prompt_upgrade.mjs?skin=2";
+import { upgradePromptWiring, fitSkinControls, upgradeStageComposite, installPasteReadout } from "./prompt_upgrade.mjs?skin=3";
 import { installVersionGuard } from "./versions.mjs?rev=20261222.3";
 import { syncInputImages } from "./handoff_inputs.mjs?rev=20261222.3";
 import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261223";
 
+let stageCompositeAvailable=false;
 app.registerExtension({
   name: "CharacterAtelier.Native",
   beforeConfigureGraph(graph){
     upgradePromptWiring(graph);
     fitSkinControls(graph);
+    if(stageCompositeAvailable)upgradeStageComposite(graph);
   },
   loadedGraphNode(node){
     normalizeSettings(node);
@@ -53,11 +55,13 @@ app.registerExtension({
   },
   async beforeRegisterNodeDef(type, data) {
     if (!data.name.startsWith("Atelier")) return;
+    if(data.name==="AtelierStageComposite")stageCompositeAvailable=true;
     const old = type.prototype.onNodeCreated;
     type.prototype.onNodeCreated = function (...args) {
       const result = old?.apply(this, args);
       controls(this, data.name, app, api);
       if(data.name==="AtelierSettings")settingsReadout(this,data,api,app);
+      if(data.name==="AtelierStageComposite")installPasteReadout(this);
       return result;
     };
   }

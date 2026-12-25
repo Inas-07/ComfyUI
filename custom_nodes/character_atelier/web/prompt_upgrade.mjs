@@ -1,3 +1,63 @@
+// Upgrade only the split workflows' original restore → composite path in memory.
+// Keep B03's widget order (including the saved strokes) and the output links intact.
+export function upgradeStageComposite(graph){
+  if(graph?.version!==.4||!Array.isArray(graph.nodes)||!Array.isArray(graph.links))return;
+  const node=id=>graph.nodes.find(n=>n.id===id);
+  const merge=node(19),stage=node(8),restore=node(17),brush=node(3);
+  if(merge?.type!=="AtelierComposite"||merge.inputs?.length!==6||merge.widgets_values?.length||
+     !["AtelierSkinStage","AtelierClothStage"].includes(stage?.type)||restore?.type!=="AtelierRestore"||
+     !["AtelierBrush","AtelierAdapterBrush"].includes(brush?.type))return;
+  const wired=(dest,slot,src,port)=>graph.links.some(([id,from,out,to,input])=>
+    from===src&&out===port&&to===dest.id&&input===slot&&dest.inputs?.[slot]?.link===id);
+  if(!wired(merge,0,1,0)||!wired(merge,1,1,1)||!wired(merge,2,17,0)||
+     !wired(merge,3,8,3)||!wired(merge,4,8,4)||!wired(merge,5,8,2)||
+     !wired(restore,2,8,2)||!wired(stage,2,3,0)||!wired(brush,0,1,0))return;
+  const port=brush.type==="AtelierAdapterBrush"?8:2;
+  const protection=brush.outputs?.[port];
+  if(protection?.type!=="MASK")return;
+  const id=graph.last_link_id=Math.max(graph.last_link_id||0,...graph.links.map(l=>l[0]))+1;
+  (protection.links??=[]).push(id);
+  graph.links.push([id,brush.id,port,merge.id,6,"MASK"]);
+  merge.inputs.push({name:"受保护绿色",type:"MASK",link:id});
+  merge.type="AtelierStageComposite";
+  (merge.properties??={})["Node name for S&R"]=merge.type;
+  if(!merge.title||merge.title==="保留原图透明度   ·   仅回贴有效区")
+    merge.title="19   回贴   ·   0 直贴 / 1 羽化";
+  if(merge.size)merge.size[1]=Math.max(merge.size[1],300);
+  const preview=node(83);
+  if(preview?.type==="PreviewImage"&&preview.pos?.[0]===1812&&preview.pos[1]===1152&&
+     merge.pos?.[0]===1812&&merge.pos[1]===888)preview.pos[1]=1240;
+}
+
+export function pasteSummary(node){
+  const field=name=>node.widgets?.find(w=>w.name===name)?.value;
+  if(node.inputs?.some(i=>["羽化占比","直贴范围","外扩像素"].includes(i.name)&&i.link!=null))
+    return "0 直贴，1 沿用 03 羽化。外接参数以连线输入为准。\n直贴可越过选区，保留受保护绿色和原图透明度。";
+  const percent=Math.round(100*Number(field("羽化占比")??1));
+  if(percent===100)return "当前沿用 03 的羽化和有效范围，直贴参数不生效。\n调低羽化占比可混入直贴结果，调到 0 只用直贴。";
+  const mix=percent===0?"纯直贴":`直贴 ${100-percent}%  ·  03 羽化 ${percent}%`;
+  const radius=field("外扩像素");
+  if(field("直贴范围")==="整个局部框")
+    return mix+"  ·  整框覆盖，忽略外扩像素。\n会改到选区外的细节，保留受保护绿色和原图透明度。";
+  return mix+`  ·  从选区向外贴 ${radius} 个原图像素。\n`+
+    (radius>0?"可能覆盖相邻分区，止于局部框，保留受保护绿色。":"仅贴当前选区，选区外保持原样。");
+}
+
+export function installPasteReadout(node){
+  const box=document.createElement("div");
+  box.setAttribute("aria-label","回贴参数说明");
+  box.style.cssText="color:#d5eee9;background:#142f33;font:12px/19px 'Microsoft YaHei',sans-serif;white-space:pre-wrap;padding:5px 9px;min-height:48px;border-radius:5px;box-sizing:border-box;pointer-events:none";
+  function update(){
+    const text=pasteSummary(node);
+    if(box.textContent!==text)box.textContent=text;
+  }
+  const help=node.addDOMWidget("回贴说明","atelier-paste-summary",box,{
+    serialize:false,hideOnZoom:false,getHeight:()=>48,getMinHeight:()=>48,getMaxHeight:()=>48,onDraw:update
+  });
+  help.serialize=false;
+  update();
+}
+
 // The two new sliders need room below the original H18 inputs. Move only the
 // stock stack in the loaded graph, leaving saved files and custom layouts alone.
 export function fitSkinControls(graph){

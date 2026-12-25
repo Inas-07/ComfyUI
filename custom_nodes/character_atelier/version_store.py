@@ -60,6 +60,14 @@ def workflow_settings(graph):
              for n in graph["nodes"] if n["type"] not in ("Note", "MarkdownNote")}
     links = {(str(src), out, str(dst), slot)
              for _, src, out, dst, slot, *_ in graph.get("links", [])}
+    # The in-memory upgrade of the split templates must still match old #27 previews.
+    if (nodes.get("19", (None,))[0] == "AtelierStageComposite"
+            and nodes["19"][2] == [1, "按选区外扩", 5] and nodes.get("8", (None,))[0] in STAGES):
+        port = {"AtelierBrush": 2, "AtelierAdapterBrush": 8}.get(nodes.get("3", (None,))[0])
+        protection = ("3", port, "19", 6)
+        if port is not None and protection in links:
+            links.remove(protection)
+            nodes["19"] = ("AtelierComposite", nodes["19"][1], [])
     return nodes, links
 
 

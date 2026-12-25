@@ -240,6 +240,58 @@ class OverlapTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"底图不符"):
             SkinStage().run(*args,手绘边缘=json.dumps({**saved,"size":[50,32]}))
 
+    def test_stage_paste_endpoints_midpoint_and_protection(self):
+        from atelier_overlap.stages import StageComposite, EXPANDED, FULL_CROP
+        target = torch.zeros_like(self.transparent)
+        target[:, 10:15, 16:23] = 1
+        target[:, 10, 16] = .25
+        gate = target * .6
+        rect = (10, 6, 18, 14, "custom", False)
+        protected = torch.zeros_like(target)
+        protected[:, 9, 18] = .01
+        self.transparent[:, 9, 17] = 1
+        self.transparent[:, 9, 19] = 51 / 255
+        args = self.image, self.transparent, torch.zeros_like(self.image), gate, target, rect
+        old = rt.Composite().run(*args)
+        node = StageComposite()
+        for scope in (EXPANDED, FULL_CROP):
+            with self.subTest(scope=scope):
+                prior = node.run(*args, protected, 1., scope)
+                for a, b in zip(prior, old):
+                    self.assertTrue(torch.equal(a, b))
+                direct = node.run(*args, protected, 0., scope)
+                self.assertTrue((direct[1][target > 0] == 0).all())
+                self.assertTrue(torch.equal(direct[0][..., 3], old[0][..., 3]))
+                self.assertTrue(torch.equal(direct[1][0, 9, 17:19], self.image[0, 9, 17:19]))
+                self.assertFalse(direct[1][0, 9, 19].any())
+                self.assertTrue(torch.equal(direct[1][0, 12, 28], self.image[0, 12, 28]))
+                self.assertEqual(bool(direct[1][0, 6, 10].any()), scope == EXPANDED)
+                mixed = node.run(*args, protected, .25, scope)
+                torch.testing.assert_close(mixed[0], .25*old[0] + .75*direct[0], atol=1/255, rtol=0)
+
+    def test_stage_expands_only_the_direct_target_in_source_pixels(self):
+        from atelier_overlap.stages import StageComposite, EXPANDED, FULL_CROP
+        target = torch.zeros_like(self.transparent)
+        target[0, 14, 19] = 1
+        blank = torch.zeros_like(target)
+        rect = (10, 6, 18, 14, "custom", False)
+        args = self.image, self.transparent, torch.zeros_like(self.image), blank, target, rect, blank
+        node = StageComposite()
+        y, x = np.indices(self.src.shape[:2])
+        crop = (y >= 6) & (y < 20) & (x >= 10) & (x < 28)
+        for radius in (0, 1, 4, 5, 6, 512):
+            for mode in (EXPANDED, FULL_CROP):
+                with self.subTest(radius=radius, mode=mode):
+                    _, rgb = node.run(*args, 0., mode, radius)
+                    expected = crop if mode == FULL_CROP else crop & (np.hypot(y-14, x-19) <= radius)
+                    np.testing.assert_array_equal(np.all(rt.byte(rgb)==0, axis=2), expected)
+        for r in (-1, 1.5, 513):
+            with self.assertRaisesRegex(ValueError, "外扩像素"):
+                node.run(*args, 0., EXPANDED, r)
+        for mix in (-.1, 1.2, float("nan")):
+            with self.assertRaisesRegex(ValueError, "羽化占比"):
+                node.run(*args, mix)
+
     def test_full_coverage_is_valid_for_both_colors_and_still_samples_original(self):
         for channel in [0, 1]:
             self.layers[:, :, :2] = 0

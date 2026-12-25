@@ -7,10 +7,26 @@ import unittest
 
 from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from version_store import BRANCH, Versions, git, read
+from version_store import BRANCH, Versions, git, read, workflow_settings
 
 
 class TestVersions(unittest.TestCase):
+    def test_default_stage_paste_matches_pre_upgrade_snapshot_only(self):
+        graph = {"nodes": [{"id": 3, "type": "AtelierAdapterBrush"},
+                           {"id": 8, "type": "AtelierSkinStage"},
+                           {"id": 19, "type": "AtelierComposite"}],
+                 "links": [[31, 8, 3, 19, 3, "MASK"]]}
+        before = workflow_settings(graph)
+        node = graph["nodes"][2]
+        node.update(type="AtelierStageComposite", widgets_values=[1, "按选区外扩", 5])
+        graph["links"].append([66, 3, 8, 19, 6, "MASK"])
+        self.assertEqual(workflow_settings(graph), before)
+        node["widgets_values"][0] = 0
+        self.assertNotEqual(workflow_settings(graph), before)
+        node["widgets_values"][0] = 1
+        graph["links"][-1][2] = 2
+        self.assertNotEqual(workflow_settings(graph), before)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
