@@ -16,6 +16,7 @@ for (const family of ["","-IL","-ANIMA"]) for (const stage of ["skinGen","clothG
       for (const upgrade of order) upgrade(graph);
       const stack=node(84);
       assert.equal(stack.type,powerLoader);
+      assert.equal(stack.mode,4);
       assert.deepEqual(stack.widgets_values,[]);
       assert.deepEqual(graph.nodes.slice(0,-1).map(n=>n.widgets_values),controls);
       assert.equal(new Set(graph.links.map(l=>l[0])).size,graph.links.length);
@@ -36,6 +37,7 @@ for (const family of ["","-IL","-ANIMA"]) for (const stage of ["skinGen","clothG
       assert(above.pos[1]+above.size[1]+40<=stack.pos[1]);
       assert(stack.pos[1]+stack.size[1]+40<=node(13).pos[1]);
       stack.widgets_values.push({on:true,lora:"example.safetensors",strength:-.35});
+      stack.mode=0;
       const saved=structuredClone(graph);
       for (const upgrade of order) upgrade(graph);
       assert.deepEqual(graph,saved);

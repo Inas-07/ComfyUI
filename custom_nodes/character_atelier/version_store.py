@@ -69,7 +69,7 @@ def workflow_settings(graph):
                 continue
             key = str(node["id"])
             _, mode, values = nodes[key]
-            if mode or not isinstance(values, list) or any(isinstance(v, dict) and "lora" in v for v in values):
+            if mode not in (0, 4) or not isinstance(values, list) or any(isinstance(v, dict) and "lora" in v for v in values):
                 continue
             path = {("9", 0, key, 0), ("9", 1, key, 1), (key, 0, "10", 0),
                     (key, 1, "11", 0), (key, 1, "12", 0)}

@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { powerLoader, stageModels, upgradeStageLoras } from "./stage_loras.mjs";
+import { bypass, powerLoader, stageModels, upgradeStageLoras } from "./stage_loras.mjs";
 
 const panels = new WeakMap();
 const rows = node => node.widgets.filter(w => w.name?.startsWith("lora_"));
@@ -56,6 +56,7 @@ function entries(state) {
 }
 
 function updateLabel(state) {
+  if (state.toggle) state.toggle.value = state.stage.mode === 0;
   const all = state.data ? entries(state) : [];
   const available = all.filter(item => item.tab === "当前可用");
   const count = available.filter(item => !item.added).length;
@@ -94,25 +95,59 @@ function fit(state, node) {
   i.pos[1] += offset;
 }
 
-function choose(state, item, onChoose) {
+function edit(state, node, change) {
   if (active() !== state.graph) return;
-  const node = state.stacks[item.key];
-  const previous = new Set(rows(node));
   state.graph.beforeChange?.();
   try {
-    if (onChoose) onChoose(item.name);
-    else node.addNewLoraWidget(item.name);
-    const added = rows(node).find(w => !previous.has(w));
-    if (added) {
-      added.value = {...added.value, on:false, strength:0.7,
-        strengthTwo:node.properties["Show Strengths"] === "Separate Model & Clip" ? 0.7 : null};
-      fit(state,node);
-    }
+    change();
   } finally {
     state.graph.afterChange?.();
     node.setDirtyCanvas(true,true);
     updateLabel(state);
   }
+}
+
+function choose(state, item, onChoose, enabled=false) {
+  const node = state.stacks[item.key];
+  edit(state,node,()=>{
+    const previous = new Set(rows(node));
+    if (onChoose) onChoose(item.name);
+    else node.addNewLoraWidget(item.name);
+    const added = rows(node).find(w => !previous.has(w));
+    if (added) {
+      added.value = {...added.value, on:enabled, strength:0.7,
+        strengthTwo:node.properties["Show Strengths"] === "Separate Model & Clip" ? 0.7 : null};
+      fit(state,node);
+    }
+  });
+}
+
+function setMaster(state, on) {
+  edit(state,state.stage,()=>{state.stage.mode = on ? 0 : bypass});
+}
+
+function switchButton(parent, label, texts, read, write) {
+  const toggle = action(parent,"",()=>{
+    write(!read());
+    sync();
+  });
+  toggle.setAttribute("role","switch");
+  toggle.setAttribute("aria-label",label);
+  function sync() {
+    const on = read();
+    toggle.setAttribute("aria-checked",String(on));
+    toggle.textContent = texts[Number(on)];
+  }
+  sync();
+}
+
+function fileSwitch(state, parent, item) {
+  const find = () => rows(state.stage).find(w => w.value.lora === item.name);
+  switchButton(parent,item.name,["未选用","已选用"],()=>!!find()?.value.on,on=>{
+    const row = find();
+    if (row) edit(state,state.stage,()=>{row.value.on = on});
+    else choose(state,item,null,on);
+  });
 }
 
 function el(parent, tag, text, cls) {
@@ -140,6 +175,9 @@ async function show(state, target, onChoose, fallback) {
   dialog.addEventListener("keydown",e => e.stopPropagation());
   const head = el(dialog,"header");
   el(head,"strong",target ? target + " · 选择 LoRA" : "本地 LoRA 库");
+  const manage = state.stage && !target;
+  if (manage) switchButton(head,"LoRA 总开关",["总开关 · 关","总开关 · 开"],
+    ()=>state.stage.mode === 0,on=>setMaster(state,on));
   const refresh = action(head,"重新检查",async () => {
     refresh.disabled = true;
     await inspect(state);
@@ -155,7 +193,9 @@ async function show(state, target, onChoose, fallback) {
   search.setAttribute("aria-label",search.placeholder);
   const bar = el(dialog,"nav");
   const list = el(dialog,"section");
-  el(dialog,"footer",state.stage
+  el(dialog,"footer",manage
+    ? "选用文件后开启总开关即可生效。关闭总开关会保留每行选择和强度。在 #"+state.stage.id+" 调整强度，在 04 填写触发词。"
+    : state.stage
     ? "加入后请在 LoRA 节点打开行首开关并调整强度。切换底模会关闭不匹配的行。触发词请填在 04。"
     : "自动检查 models/loras 及其子目录。仅验证权重结构，实际效果取决于训练底模和提示词。新增行默认关闭。");
   let tab = target && !state.stage ? "分组可用" : "当前可用";
@@ -177,7 +217,7 @@ async function show(state, target, onChoose, fallback) {
     list.replaceChildren();
     const query = search.value.trim().toLowerCase();
     const results = visible(tab).filter(item => item.name.toLowerCase().includes(query));
-    results.sort((a,b) => Number(!!a.added)-Number(!!b.added));
+    if (!manage) results.sort((a,b) => Number(!!a.added)-Number(!!b.added));
     if (state.error || !results.length) el(list,"p",state.error || "没有匹配的文件");
     else for (const item of results) {
       const row = el(list,"article");
@@ -188,6 +228,7 @@ async function show(state, target, onChoose, fallback) {
       const info = el(body,"small",item.reason || (prefix+item.total+" 组权重匹配"));
       info.title = item.models.join("、");
       if (item.reason) row.className = "unavailable";
+      else if (manage) fileSwitch(state,row,item);
       else if (item.added) el(row,"span","已加入 "+item.key);
       else action(row,target ? "选择" : "加入 "+item.key,() => {
         choose(state,item,onChoose);
@@ -242,10 +283,18 @@ function attach(graph) {
   const saved = panels.get(master);
   if (saved && master.widgets.includes(saved.button)) return saved;
   const state = {graph,master,model,stage,picker,stacks};
+  if (stage) {
+    state.toggle = master.addWidget("toggle","LoRA 总开关",stage.mode === 0,
+      on=>setMaster(state,on),{on:"开启",off:"关闭",serialize:false});
+    state.toggle.serialize = false;
+  }
   state.button = master.addWidget("button","本地 LoRA 库",null,() => show(state),{serialize:false});
   state.button.serialize = false;
   panels.set(master,state);
-  if (stage) watchStageModel(state);
+  if (stage) {
+    master.setSize([master.size[0],Math.max(master.size[1],master.computeSize()[1])]);
+    watchStageModel(state);
+  }
   for (const [key,node] of Object.entries(stacks)) {
     const original = node.showLoraChooser.bind(node);
     node.showLoraChooser = (event,callback) => show(state,key,callback,() => original(event,callback));

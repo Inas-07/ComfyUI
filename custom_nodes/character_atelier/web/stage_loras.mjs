@@ -1,5 +1,7 @@
 export const powerLoader = "Power Lora Loader (rgthree)";
 export const stageModels = ["AtelierStageModel","AtelierILModel","AtelierAnimaModel"];
+// LiteGraph persists bypass in the workflow and routes both MODEL and CLIP around the loader.
+export const bypass = 4;
 
 function stackPosition(nodes,original,skin) {
   const note = nodes.find(n => n.id === 80 && n.type === "Note");
@@ -45,7 +47,7 @@ export function upgradeStageLoras(graph) {
   graph.last_link_id = Math.max(graph.last_link_id || 0,...links.map(l => l[0]));
   const stack = {
     id, type:powerLoader, title:"LoRA   ·   逐行开启与调节强度",
-    pos:stackPosition(nodes,original,stage === "AtelierSkinStage"), size:[405,192], flags:{}, mode:0, order:model.order+1,
+    pos:stackPosition(nodes,original,stage === "AtelierSkinStage"), size:[405,192], flags:{}, mode:bypass, order:model.order+1,
     inputs:[], outputs:[], widgets_values:[], color:"#463862", bgcolor:"#302843",
     properties:{"Node name for S&R":powerLoader, atelierStageLoras:true, "Show Strengths":"Single Strength"}
   };

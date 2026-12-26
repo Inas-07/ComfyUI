@@ -22,11 +22,16 @@ class TestVersions(unittest.TestCase):
             link[1] = 84
         graph["links"].extend([[66, 9, 0, 84, 0], [67, 9, 1, 84, 1]])
         self.assertEqual(workflow_settings(graph), before)
+        stack["mode"] = 4
+        self.assertEqual(workflow_settings(graph), before)
         graph["links"].append([68, 84, 1, 99, 0])
         self.assertNotEqual(workflow_settings(graph), before)
         graph["links"].pop()
         stack["widgets_values"].insert(2, {"lora": "test.safetensors", "on": True, "strength": .7})
         self.assertNotEqual(workflow_settings(graph), before)
+        off = workflow_settings(graph)
+        stack["mode"] = 0
+        self.assertNotEqual(workflow_settings(graph), off)
 
     def test_default_stage_paste_matches_pre_upgrade_snapshot_only(self):
         graph = {"nodes": [{"id": 3, "type": "AtelierAdapterBrush"},

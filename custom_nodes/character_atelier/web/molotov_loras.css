@@ -21,3 +21,8 @@
 .atelier-loras .unavailable small{color:#f1c487}
 .atelier-loras span{white-space:nowrap;color:#93d5c1;font-size:13px}
 .atelier-loras article button{background:#1b5146;border-color:#338b76}
+.atelier-loras button[role=switch]{display:inline-flex;align-items:center;gap:8px;background:#222e3a;border-color:#485864}
+.atelier-loras button[role=switch]::before{content:"";width:26px;height:14px;border-radius:7px;background:radial-gradient(circle at 7px 7px,#ecf2f6 5px,transparent 5.5px),#556676}
+.atelier-loras button[role=switch][aria-checked=true]{background:#17483f;border-color:#379b86}
+.atelier-loras button[role=switch][aria-checked=true]::before{transform:scaleX(-1);background-color:#36ab94}
+.atelier-loras button[role=switch]:hover{border-color:#98d4ff}
