@@ -29,8 +29,12 @@ for (const family of ["","-IL","-ANIMA"]) for (const stage of ["skinGen","clothG
       assert.deepEqual([source(10),source(11),source(12)],[[84,0],[84,1],[84,1]]);
       if (family) assert.deepEqual(source(9),[81,0]);
       if (family==="-ANIMA") assert.deepEqual([source(66),source(15)],[[10,0],[66,0]]);
-      else if (stage==="skinGen") assert.deepEqual([source(73),source(15)],[[10,0],[73,0]]);
+      else if (name==="skinGen") assert.deepEqual([source(73),source(15)],[[10,0],[73,0]]);
       else assert.deepEqual(source(15),[10,0]);
+      if (name==="skinGen-IL") {
+        assert(!node(73));
+        assert.deepEqual(source(14,1),[81,2]);
+      }
       assert.deepEqual([source(13,1),source(16,1),source(5,1)],[[9,2],[9,2],[9,3]]);
       assert.equal(stack.pos[0],node(9).pos[0]);
       const above=node(81)||node(73)||node(5);

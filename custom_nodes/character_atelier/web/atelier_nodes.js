@@ -3,7 +3,7 @@ import { api } from "../../scripts/api.js";
 import { controls, bindGenerationCaption, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261225";
 import { installPreviewCache } from "./last_result.mjs?rev=20261223";
 import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
-import { upgradePromptWiring, fitSkinControls, upgradeStageComposite, installPasteReadout, syncPasteControls } from "./prompt_upgrade.mjs?skin=4";
+import { upgradePromptWiring, fitSkinControls, upgradeILSkinReference, upgradeStageComposite, installPasteReadout, syncPasteControls } from "./prompt_upgrade.mjs?skin=5";
 import { installVersionGuard } from "./versions.mjs?rev=20261222.3";
 import { syncInputImages } from "./handoff_inputs.mjs?rev=20261222.3";
 import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261223";
@@ -14,6 +14,7 @@ app.registerExtension({
   beforeConfigureGraph(graph){
     upgradePromptWiring(graph);
     fitSkinControls(graph);
+    upgradeILSkinReference(graph);
     if(stageCompositeAvailable)upgradeStageComposite(graph);
   },
   loadedGraphNode(node){

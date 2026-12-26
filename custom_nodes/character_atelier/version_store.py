@@ -448,6 +448,14 @@ class Versions:
             carry = {"name":name, "record":record, "edges":edges}
             if origin == target_stage and "保护绿色" in brush:
                 carry["protectGreen"] = brush["保护绿色"]
+                # Direct handoff into an open canvas skips the on-load IL migration.
+                # Only old IL skin jobs had the stock #73 between #81 and the sampler.
+                if (origin == "skinGen" and data.get("family") == "IL"
+                        and prompt.get("73", {}).get("class_type") == "AtelierSkinReference"
+                        and prompt["73"]["inputs"].get("局部皮肤") == ["81", 2]
+                        and prompt.get("15", {}).get("inputs", {}).get("model") == ["73", 0]
+                        and prompt.get("14", {}).get("inputs", {}).get("mask") == ["73", 1]):
+                    carry["protectGreen"] = True
             if target_stage == "clothGen":
                 carry["scope"] = stage.get("衣物范围","仅红蓝交叠") if origin == "clothGen" else "仅红蓝交叠"
             return carry

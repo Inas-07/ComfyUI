@@ -125,6 +125,24 @@ class TestVersions(unittest.TestCase):
         self.assertFalse(self.v.transfer(key,0,target_stage="skinGen")["protectGreen"])
         self.assertNotIn("protectGreen",self.v.transfer(key,0,target_stage="clothGen"))
 
+    def test_legacy_il_handoff_protects_green_but_new_jobs_retain_explicit_opt_out(self):
+        for legacy in (True, False):
+            run = self.job()
+            prompt = run["prompt"][2]
+            prompt["3"]["class_type"] = "AtelierAdapterBrush"
+            prompt["3"]["inputs"].update(方案="红蓝分区", 保护绿色=False, 笔迹=json.dumps({"id":"in.png","m":"mask"}))
+            prompt["8"] = dict(class_type="AtelierSkinStage", inputs=dict(原图=["1",0], 修改范围=["3",0]))
+            prompt["9"] = dict(class_type="AtelierILModel", inputs=dict(参考设置=["81",0]))
+            prompt["81"] = dict(class_type="AtelierILReference", inputs={})
+            if legacy:
+                prompt["73"] = dict(class_type="AtelierSkinReference", inputs=dict(局部皮肤=["81",2]))
+            prompt["14"] = dict(class_type="SetLatentNoiseMask", inputs=dict(mask=["73",1] if legacy else ["81",2]))
+            prompt["15"] = dict(class_type="KSampler", inputs=dict(model=["73",0] if legacy else ["10",0]))
+            key = self.v.capture("il-"+str(legacy),run)
+            self.v.save(key,"IL","")
+            self.assertEqual(self.v.transfer(key,0,target_stage="skinGen")["protectGreen"],legacy)
+            self.assertNotIn("protectGreen",self.v.transfer(key,0,target_stage="clothGen"))
+
     def test_cloth_continuation_uses_its_own_saved_regions_and_scope(self):
         v=self.v
         run=self.job()

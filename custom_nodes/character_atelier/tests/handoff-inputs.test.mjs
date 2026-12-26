@@ -4,7 +4,7 @@ import {test} from "node:test";
 import {registerInputImage,syncInputImages} from "../web/handoff_inputs.mjs";
 import {setInput} from "../web/exchange.mjs";
 import {stageWorkflow} from "../web/versions.mjs";
-import {upgradeStageComposite,pasteSummary,syncPasteControls} from "../web/prompt_upgrade.mjs";
+import {upgradeStageComposite,upgradeILSkinReference,pasteSummary,syncPasteControls} from "../web/prompt_upgrade.mjs";
 
 test("only matching split composites acquire a single protection wire, keeping B03 and handoff data",()=>{
   for(const family of ["","-IL","-ANIMA"])for(const stage of ["skinGen","clothGen"]){
@@ -81,16 +81,71 @@ test("paste modes retain hidden values and show only active controls on 03 and 1
   assert.deepEqual(stage.widgets.map(w=>w.value),[.5,10,8]);
 });
 
-test("adapter templates allow green overlap on load and on a fresh handoff",()=>{
+test("skinGen-IL protects green by default without changing the other adapter workflows",()=>{
   for(const family of ["IL","ANIMA"])for(const stage of ["skinGen","clothGen"]){
     const name=stageWorkflow({family},stage);
     const file=new URL(`../../../user/default/workflows/${name}.json`,import.meta.url);
     const graph=JSON.parse(readFileSync(file,"utf8"));
     const brush=graph.nodes.find(n=>n.type==="AtelierAdapterBrush");
-    assert.equal(brush.widgets_values[2],false,name);
+    const protects=name==="skinGen-IL";
+    assert.equal(brush.widgets_values[2],protects,name);
     setInput(graph,"new.png","xixi",{record:{id:"new.png",m:"paint"}});
-    assert.equal(brush.widgets_values[2],false,name);
+    assert.equal(brush.widgets_values[2],protects,name);
+    const before=structuredClone(graph);
+    upgradeILSkinReference(graph);
+    assert.deepEqual(graph,before);
   }
+});
+
+test("old IL skin wiring migrates once without altering strokes, controls or custom paths",()=>{
+  const graph=JSON.parse(readFileSync(new URL("../../../user/default/workflows/skinGen-IL.json",import.meta.url),"utf8"));
+  const get=id=>graph.nodes.find(n=>n.id===id);
+  const brush=get(3),ref=get(81);
+  assert(!get(73));
+  assert.equal(brush.widgets_values[2],true);
+  assert.equal(ref.widgets_values[2],"原图绿色选区");
+  brush.widgets_values[2]=false;
+  ref.widgets_values[3]=1;
+  get(15).widgets_values[3]=4.5;
+  const strokes=brush.widgets_values[1];
+  const old={id:73,type:"AtelierSkinReference",inputs:[],outputs:[{links:[]},{links:[]}],widgets_values:[8]};
+  graph.nodes.push(old);
+  for(const [i,from,out,type] of [[0,10,0,"MODEL"],[1,3,8,"MASK"],[2,81,2,"MASK"],[3,8,2,"ATELIER_RECT"]]){
+    const id=++graph.last_link_id;
+    old.inputs.push({link:id});
+    get(from).outputs[out].links.push(id);
+    graph.links.push([id,from,out,73,i,type]);
+  }
+  for(const [dest,slot,port] of [[15,0,0],[14,1,1]]){
+    const link=graph.links.find(l=>l[3]===dest&&l[4]===slot);
+    const src=get(link[1]).outputs[link[2]];
+    src.links=src.links.filter(id=>id!==link[0]);
+    old.outputs[port].links.push(link[0]);
+    link[1]=73;link[2]=port;
+  }
+  const custom=structuredClone(graph);
+  custom.links.push([++custom.last_link_id,73,0,100,0,"MODEL"]);
+  const before=structuredClone(custom);
+  upgradeILSkinReference(custom);
+  assert.deepEqual(custom,before);
+  upgradeStageComposite(graph);
+  upgradeILSkinReference(graph);
+  assert(!get(73));
+  assert.equal(brush.widgets_values[2],true);
+  assert.equal(brush.widgets_values[1],strokes);
+  assert.equal(ref.widgets_values[3],1);
+  assert.equal(get(15).widgets_values[3],4.5);
+  const source=(dest,slot)=>graph.links.find(l=>l[3]===dest&&l[4]===slot).slice(1,3);
+  assert.deepEqual([source(81,1),source(81,4),source(19,6)],[[3,2],[3,8],[3,8]]);
+  assert.deepEqual([source(9,0),source(14,1),source(15,0)],[[81,0],[81,2],[10,0]]);
+  for(const [id,from,out,to,input] of graph.links){
+    assert(get(from).outputs[out].links.includes(id));
+    assert.equal(get(to).inputs[input].link,id);
+  }
+  brush.widgets_values[2]=false;
+  const saved=structuredClone(graph);
+  upgradeILSkinReference(graph);
+  assert.deepEqual(graph,saved);
 });
 
 test("family-specific continuation preserves the target protection widget",()=>{
