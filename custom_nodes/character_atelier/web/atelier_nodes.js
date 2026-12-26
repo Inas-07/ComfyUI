@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { upgradeILCannyGuide } from "./il_canny.mjs";
+import { upgradeILCannyGuide } from "./il_canny.mjs?rev=1";
 import { controls, bindGenerationCaption, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261226.2";
 import { installPreviewCache } from "./last_result.mjs?rev=20261223";
 import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
@@ -20,7 +20,7 @@ app.registerExtension({
     fitSkinControls(graph);
     if(stageCompositeAvailable)upgradeStageComposite(graph);
     if(!ilTypes.size)upgradeILSkinReference(graph);
-    upgradeILCannyGuide(graph,ilCannyCFG);
+    if(ilCannyCFG!==undefined)upgradeILCannyGuide(graph,ilCannyCFG);
   },
   loadedGraphNode(node){
     normalizeSettings(node);

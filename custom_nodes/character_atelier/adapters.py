@@ -10,6 +10,7 @@ import nodes
 import numpy as np
 import torch
 
+from .il_canny import ILCannyGuide
 from .retouch import ANIMA, ILV5, MODELS, SPLIT, Brush, Loader, inp, multi
 from .skin import byte, mask8, tensor
 from .transitions import projection
@@ -265,6 +266,7 @@ class AnimaTransfer:
 
 NODES = [(AdapterBrush, "分步重绘 · 绿色保护"), (ILReference, "IL · 图像参考"),
          (ILSkinBrush, "IL 皮肤 · 红蓝分区与绿色取样"), (ILSkinReference, "IL 皮肤 · IP-Adapter 参考"),
+         (ILCannyGuide, "IL 皮肤 · Canny 轮廓引导"),
          (AnimaReference, "Anima · 图像参考"), (ILModel, "IL · 底模与参考"),
          (AnimaModel, "Anima · 底模与参考"), (AnimaGuide, "Anima · 局部补全与轮廓"),
          (AnimaTransfer, "Anima · A4 迁移或直通")]

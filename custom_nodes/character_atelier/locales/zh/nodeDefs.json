@@ -1,0 +1,20 @@
+{
+  "AtelierILCannyGuide": {
+    "inputs": {
+      "positive": { "name": "正面条件" },
+      "negative": { "name": "负面条件" },
+      "control_net": { "name": "ControlNet" },
+      "image": { "name": "控制图" },
+      "model": { "name": "模型" },
+      "vae": { "name": "VAE" },
+      "strength": { "name": "强度" },
+      "start_percent": { "name": "开始百分比" },
+      "end_percent": { "name": "结束百分比" }
+    },
+    "outputs": {
+      "0": { "name": "正面条件" },
+      "1": { "name": "负面条件" },
+      "2": { "name": "模型" }
+    }
+  }
+}
