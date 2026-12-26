@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import {registerInputImage,syncInputImages} from "../web/handoff_inputs.mjs";
-import {setInput} from "../web/exchange.mjs";
+import {setInput,receiveResult} from "../web/exchange.mjs";
 import {stageWorkflow} from "../web/versions.mjs";
 import {upgradeStageComposite,upgradeILSkinReference,pasteSummary,syncPasteControls} from "../web/prompt_upgrade.mjs";
 
@@ -11,6 +11,12 @@ test("only matching split composites acquire a single protection wire, keeping B
     const file=new URL(`../../../user/default/workflows/${stage}${family}.json`,import.meta.url);
     const graph=JSON.parse(readFileSync(file,"utf8"));
     const get=id=>graph.nodes.find(n=>n.id===id);
+    if(get(19).type==="AtelierILSkinComposite"){
+      const copy=structuredClone(graph);
+      upgradeStageComposite(graph);
+      assert.deepEqual(graph,copy);
+      continue;
+    }
     const before=structuredClone(get(8)),links=structuredClone(graph.links);
     const custom=structuredClone(graph);
     custom.links.find(l=>l[3]===19&&l[4]===2)[1]=18;
@@ -81,30 +87,54 @@ test("paste modes retain hidden values and show only active controls on 03 and 1
   assert.deepEqual(stage.widgets.map(w=>w.value),[.5,10,8]);
 });
 
-test("skinGen-IL protects green by default without changing the other adapter workflows",()=>{
+test("all adapters allow red and green to overlap; only IL skin has a paste-only lock",()=>{
   for(const family of ["IL","ANIMA"])for(const stage of ["skinGen","clothGen"]){
     const name=stageWorkflow({family},stage);
     const file=new URL(`../../../user/default/workflows/${name}.json`,import.meta.url);
     const graph=JSON.parse(readFileSync(file,"utf8"));
-    const brush=graph.nodes.find(n=>n.type==="AtelierAdapterBrush");
-    const protects=name==="skinGen-IL";
-    assert.equal(brush.widgets_values[2],protects,name);
+    const brush=graph.nodes.find(n=>n.id===3),paste=graph.nodes.find(n=>n.id===19);
+    const il=name==="skinGen-IL";
+    assert.equal(brush.type,il?"AtelierILSkinBrush":"AtelierAdapterBrush");
+    assert.equal(brush.widgets_values[2],il?undefined:false,name);
+    if(il)assert.equal(paste.widgets_values[6],false);
     setInput(graph,"new.png","xixi",{record:{id:"new.png",m:"paint"}});
-    assert.equal(brush.widgets_values[2],protects,name);
+    assert.equal(brush.widgets_values[2],il?undefined:false,name);
+    if(il){
+      setInput(graph,"other.png","xixi",{record:{id:"other.png",m:"paint"},protectGreen:true});
+      assert.equal(paste.widgets_values[6],true);
+      assert.equal(brush.widgets_values.length,2);
+    }
     const before=structuredClone(graph);
     upgradeILSkinReference(graph);
     assert.deepEqual(graph,before);
   }
 });
 
-test("old IL skin wiring migrates once without altering strokes, controls or custom paths",()=>{
+test("old IL skin graphs with or without #73 move protection to the final paste exactly once",()=>{
   const graph=JSON.parse(readFileSync(new URL("../../../user/default/workflows/skinGen-IL.json",import.meta.url),"utf8"));
   const get=id=>graph.nodes.find(n=>n.id===id);
   const brush=get(3),ref=get(81);
   assert(!get(73));
-  assert.equal(brush.widgets_values[2],true);
+  const paste=get(19);
+  assert.equal(brush.widgets_values.length,2);
+  assert.equal(paste.type,"AtelierILSkinComposite");
   assert.equal(ref.widgets_values[2],"原图绿色选区");
-  brush.widgets_values[2]=false;
+  brush.type="AtelierAdapterBrush";brush.widgets_values.push(true);
+  ref.type="AtelierILReference";
+  paste.type="AtelierStageComposite";paste.widgets_values.pop();
+  const lock=paste.inputs.splice(7,1)[0].link;
+  graph.links=graph.links.filter(l=>l[0]!==lock);
+  brush.outputs[2].links=brush.outputs[2].links.filter(i=>i!==lock);
+  for(const [src,port,type] of [[3,8,"MASK"],[8,2,"ATELIER_RECT"]]){
+    const id=++graph.last_link_id,slot=src===3?4:5;
+    get(src).outputs[port].links.push(id);
+    graph.links.push([id,src,port,81,slot,type]);
+    ref.inputs.splice(slot,0,{type,link:id});
+  }
+  const newer=structuredClone(graph);
+  upgradeILSkinReference(newer);
+  assert.equal(newer.nodes.find(n=>n.id===19).widgets_values[6],false);
+  assert.equal(newer.nodes.find(n=>n.id===3).widgets_values.length,2);
   ref.widgets_values[3]=1;
   get(15).widgets_values[3]=4.5;
   const strokes=brush.widgets_values[1];
@@ -131,21 +161,36 @@ test("old IL skin wiring migrates once without altering strokes, controls or cus
   upgradeStageComposite(graph);
   upgradeILSkinReference(graph);
   assert(!get(73));
-  assert.equal(brush.widgets_values[2],true);
+  assert.equal(brush.type,"AtelierILSkinBrush");
+  assert.equal(brush.widgets_values.length,2);
+  assert.equal(paste.widgets_values[6],false);
+  assert.equal(ref.type,"AtelierILSkinReference");
+  assert(!graph.links.some(l=>l[3]===81&&l[4]>=4));
   assert.equal(brush.widgets_values[1],strokes);
   assert.equal(ref.widgets_values[3],1);
   assert.equal(get(15).widgets_values[3],4.5);
   const source=(dest,slot)=>graph.links.find(l=>l[3]===dest&&l[4]===slot).slice(1,3);
-  assert.deepEqual([source(81,1),source(81,4),source(19,6)],[[3,2],[3,8],[3,8]]);
+  assert.deepEqual([source(81,1),source(81,3),source(19,6),source(19,7)],[[3,2],[8,1],[3,8],[3,2]]);
   assert.deepEqual([source(9,0),source(14,1),source(15,0)],[[81,0],[81,2],[10,0]]);
   for(const [id,from,out,to,input] of graph.links){
     assert(get(from).outputs[out].links.includes(id));
     assert.equal(get(to).inputs[input].link,id);
   }
-  brush.widgets_values[2]=false;
+  paste.widgets_values[6]=true;
   const saved=structuredClone(graph);
   upgradeILSkinReference(graph);
   assert.deepEqual(graph,saved);
+});
+
+test("receiving an IL skin version restores protection only at the final composite",()=>{
+  const brush={type:"AtelierILSkinBrush"},paste={type:"AtelierILSkinComposite"},stage={type:"AtelierSkinStage"};
+  const node={graph:{_nodes:[brush,stage,paste]}},input={image:{value:"before.png",options:{values:[]}}};
+  receiveResult(node,brush,{name:"next.png",record:{m:"paint"},protectGreen:true},{
+    widget:(n,key)=>n[key],set:(n,key,v)=>n[key]=v,source:()=>input
+  });
+  assert.equal(paste.保护绿色,true);
+  assert.equal(brush.保护绿色,undefined);
+  assert.equal(JSON.parse(brush.笔迹).m,"paint");
 });
 
 test("family-specific continuation preserves the target protection widget",()=>{
@@ -172,7 +217,7 @@ test("family-specific continuation preserves the target protection widget",()=>{
 const load=value=>({type:"LoadImage",widgets:[{name:"image",value,options:{values:["original.png"]}}]});
 const response=files=>({ok:true,json:async()=>({LoadImage:{input:{required:{image:[files,{image_upload:true}]}}}})});
 
-for(const type of ["AtelierBrush","AtelierAdapterBrush","AtelierFoldCanvas"]){
+for(const type of ["AtelierBrush","AtelierAdapterBrush","AtelierILSkinBrush","AtelierFoldCanvas"]){
   test(type+" resolves the new continuation image before graph validation",async()=>{
     const image=load("Atelier_new.png"),missing=load("missing.png");
     const graph={_nodes:[{type},image,missing]};

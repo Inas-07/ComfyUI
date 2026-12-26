@@ -1,5 +1,5 @@
 import {stageWorkflow,openLibrary,service,workflowKind,stageOf} from "./versions.mjs?rev=20261222.3";
-import {brushTypes,keepAlpha,registerInputImage} from "./handoff_inputs.mjs?rev=20261222.3";
+import {brushTypes,keepAlpha,registerInputImage} from "./handoff_inputs.mjs?rev=20261226.2";
 import {drawingScheme} from "./mask_store.mjs?rev=20261222";
 const inbox=key=>"/userdata/"+encodeURIComponent("character_atelier/inbox/"+key+".json");
 const ofType=(graph,type)=>graph?._nodes.find(n=>n.type===type);
@@ -25,6 +25,8 @@ export function receiveResult(node,brush,carry,{widget,set,source}){
   set(brush,"笔迹",stage&&record?JSON.stringify(record):"");
   if(brush.type==="AtelierAdapterBrush"&&typeof carry.protectGreen==="boolean")
     set(brush,"保护绿色",carry.protectGreen);
+  if(brush.type==="AtelierILSkinBrush"&&typeof carry.protectGreen==="boolean")
+    set(ofType(node.graph,"AtelierILSkinComposite"),"保护绿色",carry.protectGreen);
   if(stage)set(stage,"手绘边缘",edges?JSON.stringify(edges):"");
   if(stage?.type==="AtelierClothStage"&&record)set(stage,"衣物范围",scope||"仅红蓝交叠");
   set(input,"image",name);
@@ -62,6 +64,8 @@ export function setInput(graph,name,fromKind,carry={}){
   const protect=carry.protectGreen??brush.widgets_values?.[2]??false;
   brush.widgets_values=[stage?"红蓝分区":drawingScheme(brush.widgets_values?.[0]),carry.record?JSON.stringify(carry.record):""];
   if(brush.type==="AtelierAdapterBrush")brush.widgets_values.push(protect);
+  const paste=graph.nodes.find(n=>n.type==="AtelierILSkinComposite");
+  if(paste&&typeof carry.protectGreen==="boolean")paste.widgets_values[6]=carry.protectGreen;
   if(stage){
     stage.widgets_values[stage.widgets_values.length-1]=carry.edges?JSON.stringify(carry.edges):"";
     if(carry.record&&stage.type==="AtelierClothStage")stage.widgets_values[0]=carry.scope||"仅红蓝交叠";

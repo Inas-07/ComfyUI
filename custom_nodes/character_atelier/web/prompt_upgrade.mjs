@@ -2,49 +2,85 @@ const feather="选区羽化",direct="直接回贴",legacy="旧版混合";
 const value=(node,key)=>node.widgets?.find(w=>w.name===key)?.value;
 const linked=(node,key)=>node.inputs?.some(i=>i.name===key&&i.link!=null);
 
-// Older skinGen-IL graphs also repeated protected pixels in self-attention.
-// #81 already returns the protected sampling mask and sends the full reference to #9.
+// Keep the reference input, generation geometry and optional final lock separate.
+// Only migrate the two known skinGen-IL layouts, with and without the old #73.
 export function upgradeILSkinReference(graph){
   if(graph?.version!==.4||!Array.isArray(graph.nodes)||!Array.isArray(graph.links))return;
   const node=id=>graph.nodes.find(n=>n.id===id);
-  const brush=node(3),old=node(73),ref=node(81);
-  if(old?.type!=="AtelierSkinReference"||ref?.type!=="AtelierILReference"||node(1)?.type!=="LoadImage"||
+  const brush=node(3),old=node(73),ref=node(81),merge=node(19);
+  if(ref?.type!=="AtelierILReference"||node(1)?.type!=="LoadImage"||
      brush?.type!=="AtelierAdapterBrush"||node(8)?.type!=="AtelierSkinStage"||
      node(9)?.type!=="AtelierILModel"||node(10)?.type!=="DifferentialDiffusion"||
      node(14)?.type!=="SetLatentNoiseMask"||node(15)?.type!=="KSampler"||
+     merge?.type!=="AtelierStageComposite"||linked(brush,"保护绿色")||
      !Array.isArray(brush.widgets_values)||brush.widgets_values[0]!=="红蓝分区")return;
   const wire=(from,port,to,slot)=>graph.links.find(([id,src,out,dst,input])=>
     src===from&&out===port&&dst===to&&input===slot&&node(to).inputs?.[slot]?.link===id&&
     node(from).outputs?.[port]?.links?.includes(id));
-  const incoming=[wire(10,0,73,0),wire(3,8,73,1),wire(81,2,73,2),wire(8,2,73,3)];
-  const model=wire(73,0,15,0),mask=wire(73,1,14,1);
-  if(!model||!mask||!incoming.every(Boolean)||graph.links.filter(l=>l[1]===73||l[3]===73).length!==6||
-     !wire(1,0,81,0)||!wire(3,2,81,1)||!wire(8,0,81,2)||!wire(8,1,81,3)||!wire(3,8,81,4)||
-     !wire(8,2,81,5)||!wire(81,0,9,0))return;
-
-  for(const [id,from,out] of incoming){
+  if(!wire(1,0,81,0)||!wire(3,2,81,1)||!wire(8,0,81,2)||!wire(8,1,81,3)||
+     !wire(81,0,9,0)||!wire(3,8,19,6)||!wire(8,4,19,4))return;
+  const remove=[wire(3,8,81,4),wire(8,2,81,5)];
+  if(old){
+    if(old.type!=="AtelierSkinReference"||graph.links.filter(l=>l[1]===73||l[3]===73).length!==6)return;
+    remove.push(wire(10,0,73,0),wire(3,8,73,1),wire(81,2,73,2),wire(8,2,73,3));
+  }
+  const model=wire(old?73:10,0,15,0),mask=wire(old?73:81,old?1:2,14,1);
+  if(!model||!mask||!remove.every(Boolean))return;
+  for(const [id,from,out] of remove){
     const socket=node(from).outputs[out];
     socket.links=socket.links.filter(link=>link!==id);
   }
-  graph.links=graph.links.filter(l=>l[3]!==73);
-  for(const [link,from,out] of [[model,10,0],[mask,81,2]]){
-    link[1]=from;
-    link[2]=out;
-    node(from).outputs[out].links.push(link[0]);
+  graph.links=graph.links.filter(l=>!remove.includes(l));
+  if(old){
+    for(const [link,from,out] of [[model,10,0],[mask,81,2]]){
+      link[1]=from;
+      link[2]=out;
+      node(from).outputs[out].links.push(link[0]);
+    }
+    graph.nodes=graph.nodes.filter(n=>n!==old);
+    const preview=node(27);
+    if(preview?.type==="PreviewImage"&&preview.pos?.[0]===1388&&preview.pos[1]===828&&
+       preview.size?.[0]===350&&preview.size[1]===334&&old.pos?.[0]===1388&&old.pos[1]===1230)
+      preview.size[1]=561;
   }
-  graph.nodes=graph.nodes.filter(n=>n!==old);
-  if(!linked(brush,"保护绿色"))brush.widgets_values[2]=true;
+  function changeType(n,type){
+    n.type=type;
+    (n.properties??={})["Node name for S&R"]=type;
+  }
+  changeType(brush,"AtelierILSkinBrush");
+  brush.inputs=brush.inputs.filter(i=>i.name!=="保护绿色");
+  brush.widgets_values.length=2;
+  if(brush.title==="02   红蓝分区   ·   绿色保护独立开关")brush.title="02   红蓝分区   ·   绿色取样";
+  for(const [slot,name] of [[2,"绿色参考"],[8,"红区外绿色"]])
+    Object.assign(brush.outputs[slot],{name,localized_name:name});
+  changeType(ref,"AtelierILSkinReference");
+  ref.inputs.splice(4,2);
   if(ref.title==="图像参考   ·   IL")ref.title="#81   图像参考   ·   IL IP-Adapter";
-  const preview=node(27);
-  if(preview?.type==="PreviewImage"&&preview.pos?.[0]===1388&&preview.pos[1]===828&&
-     preview.size?.[0]===350&&preview.size[1]===334&&old.pos?.[0]===1388&&old.pos[1]===1230)
-    preview.size[1]=561;
-  const instructions=node(55)?.widgets_values,help=node(80)?.widgets_values;
-  if(node(55)?.type==="Note"&&typeof instructions?.[0]==="string")
-    instructions[0]=instructions[0].replace("红绿重叠处默认可重绘，仍取原图作参考。要保留绿区，请开启 02「保护绿色」。",
-      "02 默认保护绿色，红绿重叠处保留原图。#81 用绿色选区给 IP-Adapter 提供肤色参考。");
-  if(node(80)?.type==="Note"&&typeof help?.[0]==="string")
-    help[0]=help[0].replace("另有原有绿区特征参考，设 0 可关闭。","选择「原图绿色选区」时，IP-Adapter 读取 01 中的绿色选区，含裁切框外。");
+  changeType(merge,"AtelierILSkinComposite");
+  for(const l of graph.links){
+    if(l[3]===81&&l[4]>=6)l[4]-=2;
+    if(l[3]===19&&l[4]>=7)l[4]++;
+  }
+  const id=graph.last_link_id=Math.max(graph.last_link_id||0,...graph.links.map(l=>l[0]))+1;
+  brush.outputs[2].links.push(id);
+  graph.links.push([id,3,2,19,7,"MASK"]);
+  merge.inputs.splice(7,0,{name:"绿色参考",type:"MASK",link:id});
+  const values=merge.widgets_values||[];
+  merge.widgets_values=[...["选区羽化","按选区外扩",5,"向内",5,1].map((v,i)=>values[i]??v),false];
+  if(merge.size)merge.size[1]=Math.max(merge.size[1],344);
+  const preview=node(83);
+  if(preview?.type==="PreviewImage"&&preview.pos?.[0]===1812&&preview.pos[1]===1240&&
+     merge.pos?.[0]===1812&&merge.pos[1]===888){
+    preview.pos[1]=1284;
+    preview.size[1]=Math.min(preview.size[1],202);
+  }
+  const instructions=node(55),help=node(80);
+  if(instructions?.type==="Note"&&instructions.widgets_values?.[0]?.startsWith("红区补皮肤，蓝带留给衣物。"))
+    instructions.widgets_values[0]=instructions.widgets_values[0].replace(/^(红区补皮肤，蓝带留给衣物。)(?:红绿重叠处默认可重绘，仍取原图作参考。要保留绿区，请开启 02「保护绿色」。|02 默认保护绿色，红绿重叠处保留原图。#81 用绿色选区给 IP-Adapter 提供肤色参考。)/,
+      "$1绿色从 01 取样，红绿重叠处可重绘。#19「保护绿色」只控制回贴。");
+  if(help?.type==="Note"&&typeof help.widgets_values?.[0]==="string")
+    help.widgets_values[0]=help.widgets_values[0].replace("关闭图像参考不会改变 02 的绿色保护。","关闭图像参考不会改变重绘范围。")
+      .replace("另有原有绿区特征参考，设 0 可关闭。","IP-Adapter 从 01 的绿色选区取样，含裁切框外。");
 }
 
 function migratePasteMode(merge){

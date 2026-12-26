@@ -5,14 +5,14 @@ import {captionHistory,validCaption} from "./caption_history.mjs";
 import {AUTO_SETTINGS,skinPreviewJob} from "./sampling_settings.mjs?rev=20261222";
 import {maskStore,restoreMask,drawingScheme} from "./mask_store.mjs?rev=20261222";
 import {displacement,warpEditor,sleeveDemo} from "./warp.mjs";
-import {exchangeControls,seedControls,transferResult,receiveResult} from "./exchange.mjs?rev=20261223";
+import {exchangeControls,seedControls,transferResult,receiveResult} from "./exchange.mjs?rev=20261226.2";
 import {archiveCurrent,service,stageOf} from "./versions.mjs?rev=20261222.3";
 import {restoreResults,clearRestored,stagePreview,localGeneration} from "./last_result.mjs?rev=20261223";
-import {registerInputImage,brushTypes,keepAlpha} from "./handoff_inputs.mjs?rev=20261222.3";
+import {registerInputImage,brushTypes,stageBrushTypes,keepAlpha} from "./handoff_inputs.mjs?rev=20261226.2";
 import {createViewport} from "./viewport.mjs";
-import {editLayers,comparisonPeek} from "./layer_panel.mjs?rev=20261223";
+import {editLayers,comparisonPeek} from "./layer_panel.mjs?rev=20261226.2";
 import {standalone,stamp,scopeFor} from "./mask_layers.mjs";
-import {editStageEdges} from "./stage_edges.mjs?rev=20261222.5";
+import {editStageEdges} from "./stage_edges.mjs?rev=20261226.2";
 
 const widget=(n,k)=>n?.widgets?.find(w=>w.name===k);
 const value=(n,k)=>widget(n,k)?.value;
@@ -24,8 +24,8 @@ function set(n,k,v) {
   n.graph?.change();
   n.setDirtyCanvas(true,true);
 }
-const find=(node,name)=>node.graph?._nodes.find(n=>n.type==="Atelier"+name||
-  (name==="Brush"&&n.type==="AtelierAdapterBrush"));
+const find=(node,name)=>node.graph?._nodes.find(n=>
+  name==="Brush"?stageBrushTypes.includes(n.type):n.type==="Atelier"+name);
 function syncPalette(brush,record){
   const config=record.skinMatch;
   if(!config)return;
@@ -794,7 +794,7 @@ function bindMask(n,api){
   const image=widget(source(n),"image"),scheme=widget(n,"方案");
   if(!image||!scheme||bindings.get(n)===image)return;
   const restore=(target,changed)=>{
-    if(changed&&["AtelierBrush","AtelierAdapterBrush"].includes(target.type)){
+    if(changed&&stageBrushTypes.includes(target.type)){
       clearRestored(find(target,"Save"));
       const stage=find(target,"SkinStage")||find(target,"ClothStage");
       if(stage){

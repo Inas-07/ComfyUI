@@ -61,7 +61,7 @@ async function loadLayerData(node,api,{value,find,image,presets},id,img,readOnly
   if(w*h>25000000)throw Error("请使用 2500 万像素以内的立绘。");
   const single=standalone[node.type];
   const scheme=value(node,"方案"),raw=value(node,"笔迹");
-  const split=scheme===splitScheme;
+  const split=scheme===splitScheme,ilSkin=node.type==="AtelierILSkinBrush";
   const previous=scheme===drawingScheme(scheme)&&raw?JSON.parse(raw):null;
   let store;
   if(!readOnly||previous?.key){
@@ -92,7 +92,8 @@ async function loadLayerData(node,api,{value,find,image,presets},id,img,readOnly
     for(const layer of layers)layer.load(pixels,record?.version);
     if(red?.ink&&ink)ctx(red.ink).drawImage(await image(ink),0,0);
   }
-  if(green)green.allowOverlap=split?node.type==="AtelierAdapterBrush"&&value(node,"保护绿色")!==true:
+  // IL skin protection belongs to the final paste. Keep every painted seam editable.
+  if(green)green.allowOverlap=split?ilSkin||(node.type==="AtelierAdapterBrush"&&value(node,"保护绿色")!==true):
     !single&&record?.allowGreenOverlap===true;
   // Keep old snapshots that still use an external band node on their old path.
   const hasSeam=split||(!single&&node.outputs?.some(o=>o.name==="衔接区")&&!find(node,"BoundaryBand"));
@@ -109,7 +110,11 @@ async function loadLayerData(node,api,{value,find,image,presets},id,img,readOnly
     if(split){
       seam.title="蓝色 · 衣缘衔接";
       seam.hint="在红区内沿衣缘画一条连续的带，给折边和接触阴影留出空间。";
-      if(node.type==="AtelierAdapterBrush"){
+      if(ilSkin){
+        red.hint="红区内补皮肤，蓝带留给衣物。绿色不改变采样范围。";
+        green.title="绿色 · 肤色参考";
+        green.hint="涂在原图中肤色和光照合适的部位。红绿重叠处可重绘，红区外的绿色保留原图。";
+      }else if(node.type==="AtelierAdapterBrush"){
         green.title="绿色 · 原图参考";
         green.hint=green.allowOverlap?"红区内可重绘，红区外只取参考。":"保护原像素。关闭 02 的保护绿色可重绘红绿重叠区。";
       }else if(find(node,"SkinReference")){
@@ -119,7 +124,7 @@ async function loadLayerData(node,api,{value,find,image,presets},id,img,readOnly
       layers.splice(1,0,seam);
     }else layers.push(seam);
   }
-  return {layers,store,red,orange,green,seam,original,record,scheme,base,src};
+  return {layers,store,red,orange,green,seam,original,record,scheme,base,src,ilSkin};
 }
 
 export function comparisonPeek({d,head},node,api,helpers,{id,original,refresh}){
@@ -145,13 +150,14 @@ export async function editLayers(node,api,helpers,startSmart=false){
   const extraction=node.type==="AtelierLayerBrush";
   const paletteNode=!single&&!extraction&&find(node,"Palette"),guide=!single&&!extraction&&find(node,"RedGuide");
   const dataSource=await loadLayerData(node,api,helpers,id,img);
-  const {layers,red,orange,green,seam,original,record,scheme,base,src}=dataSource;
+  const {layers,red,orange,green,seam,original,record,scheme,base,src,ilSkin}=dataSource;
   const split=scheme===splitScheme,scope=drawingScope(scheme,scopeFor(node.type));
   const cloth=split&&find(node,"ClothStage"),skin=split&&find(node,"SkinStage");
   const whole=cloth&&value(cloth,"衣物范围")==="整个有效红区";
   const scopeTip=cloth?(whole?"整片衣物 · 改红区，蓝色仅引导轮廓":"衣缘 · 只改红蓝交叠部分"):
     skin?"皮肤 · 红区补皮肤，蓝带留给衣物":"";
-  const stageTip=split&&green.allowOverlap?(scopeTip||"按红蓝分区重绘")+" · 绿区内也可重绘":
+  const stageTip=ilSkin?"红区补皮肤，蓝带留给衣物。#19 的绿色保护只影响回贴。":
+    split&&green.allowOverlap?(scopeTip||"按红蓝分区重绘")+" · 绿区内也可重绘":
     scopeTip?scopeTip+(cloth?"，绿色保护原图":"，绿色参考并保护"):"";
   let {store}=dataSource;
   if(green&&!extraction&&!split){
@@ -328,7 +334,9 @@ export async function editLayers(node,api,helpers,startSmart=false){
       element(opts,"small","修改数值后点重算 · 只用红色在橙区外的部分");
     }else if(l===green){
       if(split){
-        element(opts,"small",node.type==="AtelierAdapterBrush"?
+        element(opts,"small",ilSkin?
+          "#81 选「原图绿色选区」时，IP-Adapter 从 01 取样，含裁切框外。#19 开启「保护绿色」只在回贴时保留原像素。":
+          node.type==="AtelierAdapterBrush"?
           "图像参考选择「原图绿色选区」时，读取 01 的绿色像素，含裁切框外。02 的保护开关独立控制哪些像素可改。":find(node,"SkinReference")?
           "第一遍采样参考裁切框内的绿色特征。不打底、不校色。参考次数设为 0 时仅保护。":
           "可选。绿色优先保护，保留原像素，不参与打底或校色。");

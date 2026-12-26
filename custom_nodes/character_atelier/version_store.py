@@ -16,7 +16,7 @@ from PIL import Image
 BRANCH = "atelier/image-versions"
 OUTPUTS = {"AtelierSave": "xixi", "AtelierExchange": "folds", "AtelierLayerSave": "layers"}
 LABELS = {"xixi": "molotov", "folds": "褶皱控制", "layers": "半透明分层"}
-BRUSHES = ("AtelierBrush", "AtelierAdapterBrush", "AtelierFoldCanvas", "AtelierLayerBrush")
+BRUSHES = ("AtelierBrush", "AtelierAdapterBrush", "AtelierILSkinBrush", "AtelierFoldCanvas", "AtelierLayerBrush")
 STAGES = {"AtelierSkinStage": "skinGen", "AtelierClothStage": "clothGen"}
 FAMILIES = {"AtelierILModel": "IL", "AtelierAnimaModel": "ANIMA"}
 STAGE_TARGETS = {"skinGen": ("skinGen", "clothGen"), "clothGen": ("clothGen",)}
@@ -446,16 +446,14 @@ class Versions:
             if edges:
                 edges["id"] = name
             carry = {"name":name, "record":record, "edges":edges}
-            if origin == target_stage and "保护绿色" in brush:
+            if origin == target_stage == "skinGen" and data.get("family") == "IL":
+                # Old B02 locks also changed sampling. Never promote them to a
+                # new paste-only lock, including when reopening a legacy snapshot.
+                paste = next((n["inputs"] for n in prompt.values()
+                              if n["class_type"] == "AtelierILSkinComposite"), {})
+                carry["protectGreen"] = paste.get("保护绿色") is True
+            elif origin == target_stage and "保护绿色" in brush:
                 carry["protectGreen"] = brush["保护绿色"]
-                # Direct handoff into an open canvas skips the on-load IL migration.
-                # Only old IL skin jobs had the stock #73 between #81 and the sampler.
-                if (origin == "skinGen" and data.get("family") == "IL"
-                        and prompt.get("73", {}).get("class_type") == "AtelierSkinReference"
-                        and prompt["73"]["inputs"].get("局部皮肤") == ["81", 2]
-                        and prompt.get("15", {}).get("inputs", {}).get("model") == ["73", 0]
-                        and prompt.get("14", {}).get("inputs", {}).get("mask") == ["73", 1]):
-                    carry["protectGreen"] = True
             if target_stage == "clothGen":
                 carry["scope"] = stage.get("衣物范围","仅红蓝交叠") if origin == "clothGen" else "仅红蓝交叠"
             return carry

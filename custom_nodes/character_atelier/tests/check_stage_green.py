@@ -22,6 +22,7 @@ with patch.object(sys, "argv", ["test", "--cpu"]):
     comfy.options.enable_args_parsing()
     from atelier_green import retouch as rt
     from atelier_green import adapters as ad
+    from atelier_green import stages as st
     from atelier_green.transitions import SkinReference
 
 
@@ -29,6 +30,78 @@ def png(pixels):
     stream = io.BytesIO()
     Image.fromarray(pixels).save(stream, format="PNG")
     return base64.b64encode(stream.getvalue()).decode("ascii")
+
+
+class ILSkinGreen(unittest.TestCase):
+    def setUp(self):
+        layers = np.zeros((48, 64, 3), np.uint8)
+        layers[12:36, 8:32, 0] = 255
+        layers[15:33, 14:36, 2] = 255  # spans red, blue and the sampling margin
+        layers[18:26, 46:56, 2] = 255  # beyond the crop
+        band = np.zeros((48, 64, 4), np.uint8)
+        band[27:31, 6:36, 3] = 255
+        pixels = np.full_like(layers, 40)
+        pixels[layers[..., 2] > 0] = [214, 166, 159]
+        pixels[18:26, 46:56] = [214, 112, 84]
+        pixels[20, 20] = [0, 0, 0]
+        self.source = rt.tensor(pixels)
+        self.transparent = torch.zeros(1, 48, 64)
+        self.transparent[0, 20, 20] = 1
+        ink = json.dumps(dict(m=png(layers), seam={"mask": png(band)}))
+        self.brush = ad.ILSkinBrush().run(self.source, self.transparent, rt.SPLIT, ink)
+
+    def test_green_supplies_ip_adapter_without_cutting_the_partition_or_expanded_mask(self):
+        self.assertNotIn("保护绿色", ad.ILSkinBrush.INPUT_TYPES()["required"])
+        self.assertNotIn("保护范围", ad.ILSkinReference.INPUT_TYPES()["required"])
+        red, skin, green, _, _, _, blue, _, outside = self.brush
+        self.assertEqual(green[0, 20, 20], 0)
+        self.assertTrue(torch.equal(skin + blue, red))
+        self.assertEqual((skin * green)[0, 18, 26], 1)
+        self.assertEqual((blue * green)[0, 28, 18], 1)
+        self.assertTrue(torch.equal(outside, green * (red == 0)))
+        local, sample, rect, *_ = st.SkinStage().run(
+            self.source, self.transparent, red, skin, blue, st.CANNY, 4, .5, 采样扩边=24)
+        self.assertLess(rect[0] + rect[2], 46)
+        margin = ad.projection(outside[0].numpy(), rect, tuple(sample.shape[1:]))
+        self.assertTrue(((margin > .9) & (sample[0].numpy() > .9)).any())
+        expected = sample.clone()
+        for enabled, weight, area, active in [(True, .55, green, True), (False, .55, green, False),
+                                               (True, 0, green, False), (True, .55, green * 0, False)]:
+            settings, preview, mask = ad.ILSkinReference().run(
+                self.source, area, local, sample, enabled, ad.S1, ad.GREEN, weight)
+            self.assertEqual(settings[0], ad.S1 if active else None)
+            self.assertTrue(torch.equal(mask, expected))
+            self.assertTrue(torch.equal(settings[3], expected))
+            self.assertIs(settings[1], preview)
+            if area.any():
+                colors = rt.byte(preview)
+                self.assertTrue((colors[..., 0] == 214).all())
+                for rgb in ([214, 166, 159], [214, 112, 84]):
+                    self.assertTrue((colors == rgb).all(axis=-1).any())
+            else:
+                self.assertFalse(preview.any())
+
+    def test_paste_lock_preserves_green_without_moving_the_feather_on_other_pixels(self):
+        _, skin, green, _, _, _, _, _, outside = self.brush
+        node = st.ILSkinComposite()
+        self.assertIs(node.INPUT_TYPES()["optional"]["保护绿色"][1]["default"], False)
+        inputs = (self.source, self.transparent, torch.ones_like(self.source), torch.ones_like(skin),
+                  skin, (4, 8, 32, 32, "custom", False), outside)
+        options = [dict(回贴模式=st.FEATHER, 羽化方向=d) for d in (st.INWARD, st.OUTWARD, st.BOTH)]
+        options.extend([dict(回贴模式=st.DIRECT, 外扩像素=0), dict(回贴模式=st.DIRECT, 外扩像素=3),
+                        dict(回贴模式=st.DIRECT, 直贴范围=st.FULL_CROP),
+                        dict(回贴模式=st.LEGACY), dict(回贴模式=st.LEGACY, 羽化占比=.4)])
+        for opts in options:
+            with self.subTest(**opts):
+                off, _ = node.run(*inputs, 绿色参考=green, **opts)
+                on, _ = node.run(*inputs, 绿色参考=green, 保护绿色=True, **opts)
+                self.assertTrue(torch.equal(on[green == 0], off[green == 0]))
+                self.assertTrue(torch.equal(on[..., :3][green > 0], self.source[green > 0]))
+                self.assertTrue((off[0, 18, 26, :3] == 1).all())
+                keep = (outside > 0) | (self.transparent > 0)
+                for rgba in (off, on):
+                    self.assertTrue(torch.equal(rgba[..., :3][keep], self.source[keep]))
+                    self.assertTrue(torch.equal(rgba[..., 3], 1 - self.transparent))
 
 
 class GreenProtection(unittest.TestCase):

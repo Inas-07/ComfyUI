@@ -1,21 +1,26 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { controls, bindGenerationCaption, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261225";
+import { upgradeILCannyGuide } from "./il_canny.mjs";
+import { controls, bindGenerationCaption, bindImageMasks, restorePreviews } from "./controls.mjs?rev=20261226.2";
 import { installPreviewCache } from "./last_result.mjs?rev=20261223";
 import { normalizeSettings, settingsReadout } from "./sampling_settings.mjs?rev=20261222";
-import { upgradePromptWiring, fitSkinControls, upgradeILSkinReference, upgradeStageComposite, installPasteReadout, syncPasteControls } from "./prompt_upgrade.mjs?skin=5";
+import { upgradePromptWiring, fitSkinControls, upgradeILSkinReference, upgradeStageComposite, installPasteReadout, syncPasteControls } from "./prompt_upgrade.mjs?skin=6";
 import { installVersionGuard } from "./versions.mjs?rev=20261222.3";
-import { syncInputImages } from "./handoff_inputs.mjs?rev=20261222.3";
-import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261223";
+import { syncInputImages } from "./handoff_inputs.mjs?rev=20261226.2";
+import { installVersionSidebar } from "./version_sidebar.mjs?rev=20261226.2";
 
+let ilCannyCFG;
 let stageCompositeAvailable=false;
+const ilTypes=new Set(["AtelierILSkinBrush","AtelierILSkinReference","AtelierILSkinComposite"]);
+const pasteNode=name=>name==="AtelierStageComposite"||name==="AtelierILSkinComposite";
 app.registerExtension({
   name: "CharacterAtelier.Native",
   beforeConfigureGraph(graph){
     upgradePromptWiring(graph);
     fitSkinControls(graph);
-    upgradeILSkinReference(graph);
     if(stageCompositeAvailable)upgradeStageComposite(graph);
+    if(!ilTypes.size)upgradeILSkinReference(graph);
+    upgradeILCannyGuide(graph,ilCannyCFG);
   },
   loadedGraphNode(node){
     normalizeSettings(node);
@@ -25,7 +30,7 @@ app.registerExtension({
   },
   async afterConfigureGraph(){
     const graph=app.rootGraph||app.graph;
-    if(stageCompositeAvailable)for(const n of graph._nodes)if(n.type==="AtelierStageComposite")syncPasteControls(n);
+    if(stageCompositeAvailable)for(const n of graph._nodes)if(pasteNode(n.type))syncPasteControls(n);
     bindImageMasks(graph,api);
     bindGenerationCaption(graph,app,api);
     await syncInputImages(graph,api);
@@ -57,13 +62,15 @@ app.registerExtension({
   },
   async beforeRegisterNodeDef(type, data) {
     if (!data.name.startsWith("Atelier")) return;
+    if(data.name==="AtelierILCannyGuide")ilCannyCFG=data.input?.required?.轮廓CFG?.[1]?.default;
+    ilTypes.delete(data.name);
     if(data.name==="AtelierStageComposite")stageCompositeAvailable=!!data.input?.optional?.回贴模式;
     const old = type.prototype.onNodeCreated;
     type.prototype.onNodeCreated = function (...args) {
       const result = old?.apply(this, args);
       controls(this, data.name, app, api);
       if(data.name==="AtelierSettings")settingsReadout(this,data,api,app);
-      if(data.name==="AtelierStageComposite"&&stageCompositeAvailable)installPasteReadout(this);
+      if(pasteNode(data.name)&&stageCompositeAvailable)installPasteReadout(this);
       return result;
     };
   }

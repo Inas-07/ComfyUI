@@ -57,21 +57,35 @@ test("Ctrl + Backquote toggles B02 layers and both E06 layouts once per press",a
     controls(node,node.type,{},api);
     controls(brush,brush.type,{},api);
     node.onExecuted({images:[{type:"output",filename:"b.png"}]});
-    window.greenStage=({type,protect})=>{
-      brush.type=protect===undefined?"AtelierBrush":"AtelierAdapterBrush";
-      brush.widgets=brush.widgets.filter(w=>w.name!=="保护绿色");
-      if(protect!==undefined)brush.widgets.push({name:"保护绿色",value:protect});
-      brush.graph._nodes=brush.graph._nodes.filter(n=>!["AtelierSkinStage","AtelierClothStage","AtelierSkinReference"].includes(n.type));
-      brush.graph._nodes.push({type});
-      if(type==="AtelierSkinStage")brush.graph._nodes.push({type:"AtelierSkinReference"});
+    window.greenStage=({type,protect,ilSkin})=>{
+      brush.type=ilSkin?"AtelierILSkinBrush":protect===undefined?"AtelierBrush":"AtelierAdapterBrush";
+      brush.widgets=[brush.widgets[0],raw];
+      const lock={name:"保护绿色",value:protect};
+      if(!ilSkin&&protect!==undefined)brush.widgets.push(lock);
+      brush.graph._nodes=[brush,node,{type}];
+      if(ilSkin)brush.graph._nodes.push({type:"AtelierILSkinComposite",widgets:[lock]});
+      else if(type==="AtelierSkinStage")brush.graph._nodes.push({type:"AtelierSkinReference"});
+      controls(brush,brush.type,{},api);
       brush.widgets[0].value="红蓝分区";
       const overlap=png("black",g=>{
         g.fillStyle="red";g.fillRect(60,40,50,80);
         g.fillStyle="#f0f";g.fillRect(67,40,10,80);
+        if(ilSkin)g.fillRect(95,40,10,80); // Also test red + green outside the blue band.
         g.fillStyle="blue";g.fillRect(150,40,30,80);
       }).split(",")[1];
       raw.value=JSON.stringify({version:2,id:"a.png",box:[0,0,240,160],m:overlap,seam:{mask:manual},allowGreenOverlap:true});
       return brush.widgets.find(w=>w.name.startsWith("分层编辑")).callback();
+    };
+    window.compareApplied=()=>node.widgets.find(w=>w.name.startsWith("前后对比")).callback();
+    window.ilGuide=async()=>{
+      const {guideJob}=await import("./stage_edges.mjs");
+      const job=guideJob({
+        1:{class_type:"LoadImage",inputs:{image:"a.png"}},
+        3:{class_type:brush.type,inputs:{原图:["1",0],方案:brush.widgets[0].value,笔迹:raw.value}},
+        8:{class_type:"AtelierSkinStage",inputs:{原图:["1",0],修改范围:["3",0],手绘边缘:"strokes"}},
+        19:{class_type:"AtelierILSkinComposite",inputs:{保护绿色:brush.graph._nodes.at(-1).widgets[0].value}}
+      },"8");
+      return {keys:Object.keys(job),ink:JSON.parse(job[3].inputs.笔迹).m};
     };
     window.openComparison=mode=>{
       brush.widgets[0].value=mode==="split"?"红蓝分区":"自己画选区";
@@ -161,14 +175,22 @@ test("Ctrl + Backquote toggles B02 layers and both E06 layouts once per press",a
   assert.match(saved.path,/red_blue_masks/);
   assert.ok(saved.record.seam.mask);
   assert.equal(saved.record.skinMatch,undefined);
-  for(const type of ["AtelierSkinStage","AtelierClothStage"])for(const protect of [undefined,false,true]){
-    await page.evaluate(opts=>window.greenStage(opts),{type,protect});
+  const cases=["AtelierSkinStage","AtelierClothStage"].flatMap(type=>[undefined,false,true].map(protect=>({type,protect})));
+  for(const protect of [false,true])cases.push({type:"AtelierSkinStage",protect,ilSkin:true});
+  for(const {type,protect,ilSkin} of cases){
+    await page.evaluate(opts=>window.greenStage(opts),{type,protect,ilSkin});
+    const overlap=ilSkin||protect===false;
     assert.equal(await dialog.locator(".am-card b").last().innerText(),
-      protect!==undefined?"绿色 · 原图参考":type==="AtelierSkinStage"?"绿色 · 皮肤参考与保护":"绿色 · 保护区");
+      ilSkin?"绿色 · 肤色参考":protect!==undefined?"绿色 · 原图参考":type==="AtelierSkinStage"?"绿色 · 皮肤参考与保护":"绿色 · 保护区");
+    if(ilSkin){
+      await dialog.locator(".am-card").last().click();
+      assert.match(await dialog.locator(".am-pane:visible .am-opts").innerText(),/#81.*IP-Adapter.*#19.*回贴/);
+    }
     await dialog.locator(".am-card").nth(1).click();
     await click("全图");
     await toggle();
-    assert.deepEqual(await samples(false),[["",protect===false?"blue+green+red":"green+red","red","red","","green",""]]);
+    const expected=["",overlap?"blue+green+red":"green+red","red",ilSkin?"green+red":"red","","green",""];
+    assert.deepEqual(await samples(false),[expected]);
     await click("应用到节点");
     await dialog.waitFor({state:"hidden"});
     const values=await page.evaluate(async()=>{
@@ -182,9 +204,20 @@ test("Ctrl + Backquote toggles B02 layers and both E06 layouts once per press",a
       return [await sample(record.m,72),await sample(record.seam.mask,72),await sample(record.seam.mask,64),record.allowGreenOverlap];
     });
     assert.deepEqual(values[0],[255,0,255,255]);
-    assert.equal(values[1][3],protect===false?255:0);
+    assert.equal(values[1][3],overlap?255:0);
     assert.equal(values[2][3],255);
     assert.equal(values[3],undefined);
+    if(ilSkin){
+      const guide=await page.evaluate(()=>window.ilGuide());
+      assert.deepEqual(guide.keys,["1","3","8","stageEdges","stageZones"]);
+      assert.equal(guide.ink,await page.evaluate(()=>window.storedDrawing.record.m));
+      await page.evaluate(()=>window.compareApplied());
+      await click("全图");
+      await toggle();
+      await dialog.getByText(/再按一次隐藏/).waitFor();
+      assert.deepEqual(await samples(false),[expected]);
+      await click("关闭");
+    }
   }
   assert.deepEqual(errors,[]);
 });

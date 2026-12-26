@@ -1,4 +1,5 @@
-export const brushTypes=["AtelierBrush","AtelierAdapterBrush","AtelierFoldCanvas","AtelierLayerBrush"];
+export const stageBrushTypes=["AtelierBrush","AtelierAdapterBrush","AtelierILSkinBrush"];
+export const brushTypes=[...stageBrushTypes,"AtelierFoldCanvas","AtelierLayerBrush"];
 export const keepAlpha="保留原图 Alpha";
 
 // ComfyUI checks media against the combo at graph load, before a prompt is

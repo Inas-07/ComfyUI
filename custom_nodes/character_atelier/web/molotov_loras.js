@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { bypass, powerLoader, stageModels, upgradeStageLoras } from "./stage_loras.mjs";
+import { bypass, powerLoader, stageModels, upgradeStageLoras } from "./stage_loras.mjs?rev=20261226.2";
 
 const panels = new WeakMap();
 const rows = node => node.widgets.filter(w => w.name?.startsWith("lora_"));

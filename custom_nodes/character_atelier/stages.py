@@ -197,7 +197,8 @@ class StageComposite(Composite):
         return spec
 
     def run(self, 原图, 透明遮罩, 校色后, 回贴范围, 修改范围, 回贴位置, 受保护绿色,
-            羽化占比=1., 直贴范围=EXPANDED, 外扩像素=5, 回贴模式=LEGACY, 羽化方向=INWARD, 羽化宽度=5):
+            羽化占比=1., 直贴范围=EXPANDED, 外扩像素=5, 回贴模式=LEGACY, 羽化方向=INWARD, 羽化宽度=5,
+            *, 绿色参考=None, 保护绿色=False):
         if 回贴模式 not in (FEATHER, DIRECT, LEGACY):
             raise ValueError("请选择有效的回贴模式。")
         rgb = byte(原图)
@@ -222,9 +223,23 @@ class StageComposite(Composite):
             if 羽化占比 < 1:
                 direct = direct_selection(target > 0, 直贴范围, 外扩像素)
                 weight = weight.astype(float) * 羽化占比 + direct * (255. * (1 - 羽化占比))
+        # The optional IL skin lock is applied *after* calculating the unaltered
+        # feather. It cannot move the edge or change a neighbouring non-green pixel.
+        if 保护绿色:
+            protected |= mask8(绿色参考, rgb.shape)[box] > 0
         weight[protected] = 0
         blend(rgb[box], byte(校色后[:, y:y+h, x:x+w]), weight)
         return tensor(np.dstack((rgb, alpha))), tensor(rgb)
+
+
+class ILSkinComposite(StageComposite):
+    @classmethod
+    def INPUT_TYPES(cls):
+        spec = super().INPUT_TYPES()
+        spec["required"]["绿色参考"] = ("MASK",)
+        spec["optional"]["保护绿色"] = ("BOOLEAN", {"default": False,
+            "tooltip": "只在回贴时保留绿色原像素。不改变 IP-Adapter 取样、轮廓或生成。红区外绿色始终保留。"})
+        return spec
 
 
 class EdgePreview(PreviewImage):
@@ -243,4 +258,5 @@ class EdgePreview(PreviewImage):
 
 NODES = [(StageModel,"分步重绘 · 选择底模"), (SkinStage,"skinGen · 皮肤选区与轮廓"),
          (StageComposite,"分步回贴 · 选区羽化与直贴"),
+         (ILSkinComposite,"IL 皮肤 · 回贴与绿色保护"),
          (ClothStage,"clothGen · 衣料选区与轮廓"), (EdgePreview,"边缘图与预览坐标")]

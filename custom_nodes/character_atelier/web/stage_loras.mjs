@@ -31,7 +31,9 @@ export function upgradeStageLoras(graph) {
       node(11)?.type !== "CLIPTextEncode" || node(12)?.type !== "CLIPTextEncode" ||
       nodes.some(n => n.properties?.atelierStageLoras)) return;
   const original = model.type === "AtelierStageModel";
-  if (!original && node(81)?.type !== model.type.replace("Model","Reference")) return;
+  const ilSkin = model.type === "AtelierILModel" && stage === "AtelierSkinStage" &&
+    node(81)?.type === "AtelierILSkinReference";
+  if (!original && !ilSkin && node(81)?.type !== model.type.replace("Model","Reference")) return;
 
   const ports = ["MODEL","CLIP"];
   const paths = [[10],[11,12]].map((targets,slot) => targets.map(to =>

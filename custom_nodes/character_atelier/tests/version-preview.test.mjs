@@ -32,6 +32,8 @@ test("raw reference must come from the same job, E06 file and local image link",
   assert.equal(await localPreview(api,row),"/view?type=temp&filename=local.png&subfolder=");
   nodes.merge=node("AtelierStageComposite",{校色后:["restore",0],羽化占比:0,外扩像素:5});
   assert.equal(await localPreview(api,row),"/view?type=temp&filename=local.png&subfolder=");
+  nodes.merge=node("AtelierILSkinComposite",{校色后:["restore",0],保护绿色:true});
+  assert.equal(await localPreview(api,row),"/view?type=temp&filename=local.png&subfolder=");
   for(const change of [{id:"another"},{created:104},{images:[{name:"wrong.png"}]}]){
     assert.equal(await localPreview(api,{...row,...change}),undefined);
   }

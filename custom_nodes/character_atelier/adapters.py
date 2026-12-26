@@ -50,6 +50,20 @@ class AdapterBrush(Brush):
         return (*result, result[2] * (result[0] == 0))
 
 
+class ILSkinBrush(AdapterBrush):
+    """Reference selection never cuts holes in the red/blue sampling geometry."""
+    RETURN_NAMES = (*Brush.RETURN_NAMES[:2], "绿色参考", *Brush.RETURN_NAMES[3:], "红区外绿色")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        spec = super().INPUT_TYPES()
+        del spec["required"]["保护绿色"]
+        return spec
+
+    def run(self, 原图, 透明遮罩, 方案, 笔迹, graph=None, uid=None):
+        return super().run(原图, 透明遮罩, 方案, 笔迹, False, graph, uid)
+
+
 def green_reference(original, green):
     """Only pixels painted green contribute color. Fill holes and square padding by nearest sample."""
     rgb = byte(original)
@@ -90,6 +104,10 @@ class ILReference:
     def run(self, 原图, 绿色参考, 局部原图, 局部采样, 保护范围, 回贴位置, 启用, 适配器, 来源, 强度):
         lock = projection(byte(保护范围).astype(np.float32)/255, 回贴位置, tuple(局部采样.shape[1:]))
         mask = 局部采样 * torch.from_numpy(lock == 0).to(局部采样)
+        return self.reference(原图, 绿色参考, 局部原图, mask, 启用, 适配器, 来源, 强度)
+
+    @staticmethod
+    def reference(原图, 绿色参考, 局部原图, mask, 启用, 适配器, 来源, 强度):
         ref = green_reference(原图, 绿色参考) if 来源 == GREEN else 局部原图
         active = 启用 and 强度 > 0 and ref is not None
         if ref is None:
@@ -97,6 +115,17 @@ class ILReference:
                 logging.warning("原图无有效绿色选区，跳过图像参考。")
             ref = torch.zeros((1, 448, 448, 3))
         return (适配器 if active else None, ref, 强度, mask), ref, mask
+
+
+class ILSkinReference(ILReference):
+    @classmethod
+    def INPUT_TYPES(cls):
+        spec = super().INPUT_TYPES()
+        del spec["required"]["保护范围"], spec["required"]["回贴位置"]
+        return spec
+
+    def run(self, 原图, 绿色参考, 局部原图, 局部采样, 启用, 适配器, 来源, 强度):
+        return self.reference(原图, 绿色参考, 局部原图, 局部采样, 启用, 适配器, 来源, 强度)
 
 
 class AnimaReference(ILReference):
@@ -235,6 +264,7 @@ class AnimaTransfer:
 
 
 NODES = [(AdapterBrush, "分步重绘 · 绿色保护"), (ILReference, "IL · 图像参考"),
+         (ILSkinBrush, "IL 皮肤 · 红蓝分区与绿色取样"), (ILSkinReference, "IL 皮肤 · IP-Adapter 参考"),
          (AnimaReference, "Anima · 图像参考"), (ILModel, "IL · 底模与参考"),
          (AnimaModel, "Anima · 底模与参考"), (AnimaGuide, "Anima · 局部补全与轮廓"),
          (AnimaTransfer, "Anima · A4 迁移或直通")]

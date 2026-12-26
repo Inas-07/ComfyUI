@@ -1,12 +1,13 @@
 import {createViewport} from "./viewport.mjs";
 import {openEdgePath} from "./magnet.mjs?rev=20261222.4";
+import {stageBrushTypes} from "./handoff_inputs.mjs?rev=20261226.2";
 
 // Only the original, B02 and the CPU crop/guide enter a preview request.
 export function guideJob(output,id){
   const stage=output[id],inputs=stage?.inputs;
   if(!["AtelierSkinStage","AtelierClothStage"].includes(stage?.class_type))throw Error("未找到分步选区节点。");
   const original=inputs.原图?.[0],brush=inputs.修改范围?.[0];
-  if(output[original]?.class_type!=="LoadImage"||!["AtelierBrush","AtelierAdapterBrush"].includes(output[brush]?.class_type)||
+  if(output[original]?.class_type!=="LoadImage"||!stageBrushTypes.includes(output[brush]?.class_type)||
      output[brush].inputs.原图?.[0]!==original||output[brush].inputs.方案!=="红蓝分区"||!output[brush].inputs.笔迹)
     throw Error("请先在 02 选择红蓝分区，画好蒙版并应用。");
   const job={};
