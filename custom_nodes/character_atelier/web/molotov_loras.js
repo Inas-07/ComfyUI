@@ -1,17 +1,19 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { powerLoader, stageModels, upgradeStageLoras } from "./stage_loras.mjs";
 
 const panels = new WeakMap();
 const rows = node => node.widgets.filter(w => w.name?.startsWith("lora_"));
-const current = state => state.model.widgets.find(w => w.name === "模型")?.value;
+const current = state => state.picker.value;
 const active = () => app.rootGraph || app.graph;
-const group = (state, item) => item.models.includes(state.data.anima) ? "G3" : "G2";
+const group = (state, item) => state.stage ? "#"+state.stage.id : item.models.includes(state.data.anima) ? "G3" : "G2";
 
 function inspect(state) {
   if (state.pending) return state.pending;
   state.pending = (async () => {
     try {
-      const res = await api.fetchApi("/character_atelier/loras", {cache:"no-store"});
+      const url = "/character_atelier/loras" + (state.model.type === "AtelierAnimaModel" ? "?family=anima" : "");
+      const res = await api.fetchApi(url, {cache:"no-store"});
       if (!res.ok) throw Error(res.status === 404 ? "请重启一次 ComfyUI 加载本地检查服务" : "检查失败，HTTP " + res.status);
       const data = await res.json();
       const changed = JSON.stringify(data) !== JSON.stringify(state.data) || !!state.error;
@@ -30,10 +32,10 @@ function inspect(state) {
 }
 
 function entries(state) {
-  const {data, G2, G3} = state;
+  const {data, stacks} = state;
   const source = new Map(data.items.map(item => [item.name, item]));
   const present = new Map();
-  for (const [key, node] of Object.entries({G2,G3})) {
+  for (const [key, node] of Object.entries(stacks)) {
     for (const row of rows(node)) {
       const name = row.value.lora;
       if (!name) continue;
@@ -45,7 +47,9 @@ function entries(state) {
     const key = group(state,item);
     const added = present.get(item.name);
     const wrong = added && added !== key && item.models.length;
-    const reason = wrong ? "已放入 " + added + "，应改用 " + key : item.reason;
+    let reason = wrong ? "已放入 " + added + "，应改用 " + key : item.reason;
+    if (state.stage && !reason && !item.models.includes(current(state)))
+      reason = "当前底模不匹配，可用底模为 " + item.models.join("、");
     const tab = reason ? "未通过" : item.models.includes(current(state)) ? "当前可用" : "其他底模";
     return {...item, key, added, reason, tab};
   });
@@ -69,7 +73,8 @@ function updateLabel(state) {
 function fit(state, node) {
   const height = Math.max(node.size[1],node.computeSize()[1]);
   node.setSize([node.size[0],height]);
-  const {graph, G2, G3} = state;
+  if (state.stage) return;
+  const {graph, stacks:{G2,G3}} = state;
   if (G2.pos[0] !== 1183 || G2.pos[1] !== 1280 || G2.pos[0] !== G3.pos[0] || G2.pos[1] >= G3.pos[1]) return;
   const gates = [59,60,61,62,63].map(id => graph.getNodeById(id));
   if (!gates.every(g => g?.flags.collapsed) || gates[0].pos[1] <= G3.pos[1]) return;
@@ -91,7 +96,7 @@ function fit(state, node) {
 
 function choose(state, item, onChoose) {
   if (active() !== state.graph) return;
-  const node = state[item.key];
+  const node = state.stacks[item.key];
   const previous = new Set(rows(node));
   state.graph.beforeChange?.();
   try {
@@ -128,7 +133,7 @@ async function show(state, target, onChoose, fallback) {
   if (state.dialog?.open) return;
   await inspect(state);
   if (active() !== state.graph || state.dialog?.open) return;
-  if (state.error) return fallback ? fallback() : alert(state.error);
+  if (state.error) return fallback && !state.stage ? fallback() : alert(state.error);
   const dialog = state.dialog = el(document.body,"dialog",null,"atelier-loras");
   dialog.setAttribute("aria-label","本地 LoRA 库");
   dialog.onclose = () => {dialog.remove(); state.render = null};
@@ -150,12 +155,15 @@ async function show(state, target, onChoose, fallback) {
   search.setAttribute("aria-label",search.placeholder);
   const bar = el(dialog,"nav");
   const list = el(dialog,"section");
-  el(dialog,"footer","自动检查 models/loras 及其子目录。仅验证权重结构，实际效果取决于训练底模和提示词。新增行默认关闭。");
-  let tab = target ? "分组可用" : "当前可用";
+  el(dialog,"footer",state.stage
+    ? "加入后请在 LoRA 节点打开行首开关并调整强度。切换底模会关闭不匹配的行。触发词请填在 04。"
+    : "自动检查 models/loras 及其子目录。仅验证权重结构，实际效果取决于训练底模和提示词。新增行默认关闭。");
+  let tab = target && !state.stage ? "分组可用" : "当前可用";
   function render() {
     const all = entries(state);
     const model = current(state);
-    const tabs = target ? ["分组可用","未通过"] : ["当前可用","其他底模","未通过"];
+    const tabs = state.stage ? ["当前可用","未通过"] :
+      target ? ["分组可用","未通过"] : ["当前可用","其他底模","未通过"];
     const visible = name => all.filter(item => name === "分组可用"
       ? !item.reason && item.key === target && (target === "G3" || model === state.data.anima || item.models.includes(model))
       : name === item.tab);
@@ -176,7 +184,8 @@ async function show(state, target, onChoose, fallback) {
       const body = el(row,"div");
       el(body,"b",item.name);
       const models = item.models.length === 5 && item.key === "G2" ? "SDXL" : item.models.join("、");
-      const info = el(body,"small",item.reason || (item.key+" · "+models+" · "+item.total+" 组权重匹配"));
+      const prefix = state.stage ? "" : item.key+" · "+models+" · ";
+      const info = el(body,"small",item.reason || (prefix+item.total+" 组权重匹配"));
       info.title = item.models.join("、");
       if (item.reason) row.className = "unavailable";
       else if (item.added) el(row,"span","已加入 "+item.key);
@@ -194,18 +203,50 @@ async function show(state, target, onChoose, fallback) {
   search.focus();
 }
 
+function watchStageModel(state) {
+  const {picker, stage} = state;
+  const original = picker.callback;
+  let last = current(state);
+  function checkRows() {
+    if (!state.data || state.error || current(state) !== last) return;
+    const allowed = new Set(state.data.items.filter(i => i.models.includes(last)).map(i => i.name));
+    for (const row of rows(stage)) {
+      if (row.value.on && !allowed.has(row.value.lora)) row.value.on = false;
+    }
+    updateLabel(state);
+    stage.setDirtyCanvas(true,true);
+  }
+  picker.callback = function(...args) {
+    const result = original?.apply(this,args);
+    if (last !== current(state)) {
+      last = current(state);
+      if (!state.data || state.error) inspect(state).then(checkRows);
+      else checkRows();
+    }
+    return result;
+  };
+}
+
 function attach(graph) {
-  const master = graph?.getNodeById(56);
-  if (!master?.properties?.atelierLoraCatalog) return;
+  const model = graph?.getNodeById(9);
+  const stage = stageModels.includes(model?.type) &&
+    graph._nodes.find(n => n.type === powerLoader && n.properties?.atelierStageLoras);
+  const master = stage ? model : graph?.getNodeById(56);
+  if (!stage && (model?.type !== "AtelierModelLoader" || !master?.properties?.atelierLoraCatalog)) return;
+  const picker = model.widgets.find(w => w.name === "底模" || w.name === "模型");
+  if (!picker) return;
+  const stacks = stage
+    ? {["#"+stage.id]:stage}
+    : {G2:graph.getNodeById(57), G3:graph.getNodeById(58)};
+  if (!Object.values(stacks).every(n => n?.addNewLoraWidget && n.showLoraChooser)) return;
   const saved = panels.get(master);
   if (saved && master.widgets.includes(saved.button)) return saved;
-  const model = graph.getNodeById(9), G2 = graph.getNodeById(57), G3 = graph.getNodeById(58);
-  if (model?.type !== "AtelierModelLoader" || !G2?.addNewLoraWidget || !G3?.addNewLoraWidget) return;
-  const state = {graph,master,model,G2,G3};
+  const state = {graph,master,model,stage,picker,stacks};
   state.button = master.addWidget("button","本地 LoRA 库",null,() => show(state),{serialize:false});
   state.button.serialize = false;
   panels.set(master,state);
-  for (const [key,node] of Object.entries({G2,G3})) {
+  if (stage) watchStageModel(state);
+  for (const [key,node] of Object.entries(stacks)) {
     const original = node.showLoraChooser.bind(node);
     node.showLoraChooser = (event,callback) => show(state,key,callback,() => original(event,callback));
   }
@@ -222,6 +263,9 @@ async function scan() {
 
 app.registerExtension({
   name:"CharacterAtelier.MolotovLoras",
+  beforeConfigureGraph(graph) {
+    if (window.LiteGraph?.registered_node_types?.[powerLoader]) upgradeStageLoras(graph);
+  },
   setup() {
     const style = el(document.head,"link");
     style.rel = "stylesheet";

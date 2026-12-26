@@ -11,6 +11,23 @@ from version_store import BRANCH, Versions, git, read, workflow_settings
 
 
 class TestVersions(unittest.TestCase):
+    def test_empty_stage_stack_matches_old_previews_without_hiding_lora_settings(self):
+        graph = {"nodes": [{"id": 8, "type": "AtelierSkinStage"}, {"id": 9, "type": "AtelierAnimaModel"}],
+                 "links": [[10, 9, 0, 10, 0], [12, 9, 1, 11, 0], [14, 9, 1, 12, 0]]}
+        before = workflow_settings(graph)
+        stack = {"id": 84, "type": "Power Lora Loader (rgthree)", "properties": {"atelierStageLoras": True},
+                 "widgets_values": [{}, {"type": "PowerLoraLoaderHeaderWidget"}, {}, ""]}
+        graph["nodes"].append(stack)
+        for link in graph["links"]:
+            link[1] = 84
+        graph["links"].extend([[66, 9, 0, 84, 0], [67, 9, 1, 84, 1]])
+        self.assertEqual(workflow_settings(graph), before)
+        graph["links"].append([68, 84, 1, 99, 0])
+        self.assertNotEqual(workflow_settings(graph), before)
+        graph["links"].pop()
+        stack["widgets_values"].insert(2, {"lora": "test.safetensors", "on": True, "strength": .7})
+        self.assertNotEqual(workflow_settings(graph), before)
+
     def test_default_stage_paste_matches_pre_upgrade_snapshot_only(self):
         graph = {"nodes": [{"id": 3, "type": "AtelierAdapterBrush"},
                            {"id": 8, "type": "AtelierSkinStage"},

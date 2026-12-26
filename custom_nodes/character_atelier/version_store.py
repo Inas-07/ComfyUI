@@ -60,6 +60,24 @@ def workflow_settings(graph):
              for n in graph["nodes"] if n["type"] not in ("Note", "MarkdownNote")}
     links = {(str(src), out, str(dst), slot)
              for _, src, out, dst, slot, *_ in graph.get("links", [])}
+    # Match pre-LoRA previews only for the empty, automatically inserted stack.
+    if (nodes.get("9", (None,))[0] in (*FAMILIES, "AtelierStageModel")
+            and nodes.get("8", (None,))[0] in STAGES):
+        for node in graph["nodes"]:
+            if (node["type"] != "Power Lora Loader (rgthree)"
+                    or not (node.get("properties") or {}).get("atelierStageLoras")):
+                continue
+            key = str(node["id"])
+            _, mode, values = nodes[key]
+            if mode or not isinstance(values, list) or any(isinstance(v, dict) and "lora" in v for v in values):
+                continue
+            path = {("9", 0, key, 0), ("9", 1, key, 1), (key, 0, "10", 0),
+                    (key, 1, "11", 0), (key, 1, "12", 0)}
+            if {link for link in links if key in (link[0], link[2])} == path:
+                del nodes[key]
+                links.difference_update(path)
+                links.update({("9", 0, "10", 0), ("9", 1, "11", 0), ("9", 1, "12", 0)})
+                break
     # Only direct pastes and legacy mixes reproduce the old slider's result.
     # Keep the new contour feather distinct, even when the old mix was 100%.
     for key, (name, mode, controls) in nodes.items():

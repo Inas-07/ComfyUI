@@ -9,7 +9,7 @@ from .transitions import NODES as TRANSITION_NODES
 from .stages import NODES as STAGE_NODES
 from .adapters import NODES as ADAPTER_NODES
 from . import version_routes  # Local image history and snapshot routes.
-from . import lora_catalog  # Local LoRA compatibility checks for molotov.
+from . import lora_catalog  # Local LoRA checks for molotov and the split workflows.
 
 PromptServer.instance.add_on_prompt_handler(bind_skin_references)
 

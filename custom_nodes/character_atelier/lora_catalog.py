@@ -13,6 +13,7 @@ import comfy.model_detection as detection
 import folder_paths
 from server import PromptServer
 
+from .adapters import BASES, SNAP_FILES, A4
 from .retouch import ANIMA, MODELS
 from .version_routes import local, response
 
@@ -99,7 +100,7 @@ def check(sd, metadata, indexes):
     matches, best = [], 0
     for names, index in indexes:
         count = 0
-        if family and (family == "anima") != (ANIMA in names):
+        if family and (family == "anima") != any(name in BASES for name in names):
             continue
         for alias, slot, expected, flatten in required:
             actual = index.get(alias, (None, None))[slot]
@@ -124,7 +125,8 @@ def check(sd, metadata, indexes):
 
 
 class Catalog:
-    def __init__(self):
+    def __init__(self, models):
+        self.models = models
         self.lock = Lock()
         self.files = {}
         self.bases = None
@@ -133,9 +135,9 @@ class Catalog:
     def scan(self):
         with self.lock:
             stamps, missing = {}, []
-            for name, (filename, _) in MODELS.items():
+            for name, filename in self.models.items():
                 try:
-                    folder = "diffusion_models" if name == ANIMA else "checkpoints"
+                    folder = "diffusion_models" if name in BASES else "checkpoints"
                     stamps[name] = signature(folder, filename)
                 except OSError:
                     missing.append(name)
@@ -143,13 +145,13 @@ class Catalog:
                 indexes = []
                 for name, stamp in stamps.items():
                     try:
-                        index = model_index(stamp, name == ANIMA)
+                        index = model_index(stamp, name in BASES)
                     except Exception:
                         logging.exception("Atelier: cannot index %s", name)
                         missing.append(name)
                         continue
                     for names, known in indexes:
-                        if known == index:
+                        if (name in BASES) == (names[0] in BASES) and known == index:
                             names.append(name)
                             break
                     else:
@@ -179,10 +181,21 @@ class Catalog:
             return dict(items=items, anima=ANIMA, missing=missing)
 
 
-catalog = Catalog()
+catalog = Catalog({name: filename for name, (filename, _) in MODELS.items()})
+anima_catalog = Catalog(BASES)
+REFERENCES = {filename: adapter for adapter, filename in SNAP_FILES.items()}
+REFERENCES["lora84_010788.safetensors"] = A4
+
+
+def anima_loras():
+    result = anima_catalog.scan()
+    for item in result["items"]:
+        if item["name"] in REFERENCES and not item["models"]:
+            item["reason"] = "专用参考权重，请在 #81 选择 " + REFERENCES[item["name"]]
+    return result
 
 
 @PromptServer.instance.routes.get("/character_atelier/loras")
 async def lora_catalog(request):
     local(request)
-    return await response(catalog.scan)
+    return await response(anima_loras if request.query.get("family") == "anima" else catalog.scan)
