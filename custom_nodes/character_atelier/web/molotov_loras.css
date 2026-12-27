@@ -26,3 +26,21 @@
 .atelier-loras button[role=switch][aria-checked=true]{background:#17483f;border-color:#379b86}
 .atelier-loras button[role=switch][aria-checked=true]::before{transform:scaleX(-1);background-color:#36ab94}
 .atelier-loras button[role=switch]:hover{border-color:#98d4ff}
+.atelier-loras article div{min-width:0;margin-right:auto}
+.atelier-loras article button.note{background:#222e3a;border-color:#485864}
+.atelier-loras article button.note:hover{background:#224a69;border-color:#5097c9}
+.atelier-loras a{color:#8bc8ff;text-underline-offset:3px;font-size:13px}
+.atelier-loras article a{margin-left:10px}
+.atelier-loras article small+a{margin-left:0}
+.atelier-lora-note{width:min(490px,94vw)}
+.atelier-lora-note>div{color:#b3c2ce;margin-top:-10px}
+.atelier-lora-note form,.atelier-lora-note label{display:grid;gap:12px;min-width:0}
+.atelier-lora-note label{gap:5px}
+.atelier-lora-note input{min-width:0}
+.atelier-lora-note a{justify-self:start;margin-top:-6px}
+.atelier-lora-note p{color:#ffc180}
+.atelier-lora-note p:empty{display:none}
+.atelier-lora-note footer{display:flex;justify-content:flex-end;gap:10px;font-size:14px}
+.atelier-lora-note footer button:last-child{background:#1b5146;border-color:#338b76}
+.atelier-lora-note footer button:last-child:hover{background:#276b5e}
+.atelier-lora-note button:disabled{opacity:.5;cursor:wait}

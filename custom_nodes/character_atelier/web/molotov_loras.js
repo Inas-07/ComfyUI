@@ -1,8 +1,10 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { bypass, powerLoader, stageModels, upgradeStageLoras } from "./stage_loras.mjs?rev=20261226.2";
+import { attachLoraNotes, loraNotes, sourceUrl } from "./lora_notes.mjs?rev=1";
 
 const panels = new WeakMap();
+const notes = loraNotes(api,() => app.canvas?.setDirty(true,true));
 const rows = node => node.widgets.filter(w => w.name?.startsWith("lora_"));
 const current = state => state.picker.value;
 const active = () => app.rootGraph || app.graph;
@@ -164,9 +166,89 @@ function action(parent, text, fn) {
   return b;
 }
 
+function sourceLink(parent) {
+  const link = el(parent,"a","打开来源");
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+async function editNote(file, saved) {
+  if (!file || document.querySelector(".atelier-lora-note")) return;
+  const dialog = el(document.body,"dialog",null,"atelier-loras atelier-lora-note");
+  dialog.setAttribute("aria-label","LoRA 备注");
+  dialog.onclose = () => dialog.remove();
+  dialog.addEventListener("keydown",e => e.stopPropagation());
+  el(dialog,"strong","LoRA 备注");
+  el(dialog,"div",file);
+  const form = el(dialog,"form");
+  const name = el(el(form,"label","备注名"),"input");
+  name.placeholder = "例如，水彩线稿";
+  const source = el(form,"label","源下载地址");
+  const url = el(source,"input");
+  url.placeholder = "https://";
+  url.inputMode = "url";
+  url.spellcheck = false;
+  const link = sourceLink(form);
+  link.hidden = true;
+  url.oninput = () => {
+    const href = sourceUrl(url.value.trim());
+    link.hidden = !href;
+    if (href) link.href = href;
+    else link.removeAttribute("href");
+  };
+  el(form,"small","同一文件在所有工作流中共用备注。两项清空后保存即可删除。");
+  const status = el(form,"p","正在读取备注…");
+  status.setAttribute("role","alert");
+  const buttons = el(form,"footer");
+  const cancel = action(buttons,"取消",()=>dialog.close());
+  const save = el(buttons,"button","保存");
+  name.disabled = url.disabled = save.disabled = true;
+  dialog.showModal();
+  try {
+    await notes.refresh();
+    if (!dialog.open) return;
+    const note = notes.get(file);
+    name.value = note?.name || "";
+    url.value = note?.url || "";
+    url.oninput();
+    status.textContent = "";
+    name.disabled = url.disabled = save.disabled = false;
+    name.focus();
+  } catch (e) {
+    status.textContent = e.message;
+    return;
+  }
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    name.disabled = url.disabled = cancel.disabled = save.disabled = true;
+    dialog.oncancel = event => event.preventDefault();
+    try {
+      await notes.save(file,name.value,url.value);
+    } catch (e) {
+      status.textContent = e.message;
+      name.disabled = url.disabled = cancel.disabled = save.disabled = false;
+      dialog.oncancel = null;
+      return;
+    }
+    dialog.close();
+    saved?.();
+  };
+}
+
+function refreshNotes() {
+  return notes.refresh().catch(e => console.warn("LoRA 备注",e.message));
+}
+
+function bindNotes(node) {
+  if (node.type !== powerLoader && node.constructor.type !== powerLoader) return;
+  if (attachLoraNotes(node,notes,editNote)) refreshNotes();
+}
+
 async function show(state, target, onChoose, fallback) {
   if (state.dialog?.open) return;
-  await inspect(state);
+  await Promise.all([inspect(state),refreshNotes()]);
   if (active() !== state.graph || state.dialog?.open) return;
   if (state.error) return fallback && !state.stage ? fallback() : alert(state.error);
   const dialog = state.dialog = el(document.body,"dialog",null,"atelier-loras");
@@ -180,7 +262,7 @@ async function show(state, target, onChoose, fallback) {
     ()=>state.stage.mode === 0,on=>setMaster(state,on));
   const refresh = action(head,"重新检查",async () => {
     refresh.disabled = true;
-    await inspect(state);
+    await Promise.all([inspect(state),refreshNotes()]);
     refresh.disabled = false;
     render();
   });
@@ -189,7 +271,7 @@ async function show(state, target, onChoose, fallback) {
   status.setAttribute("role","status");
   const search = el(dialog,"input");
   search.type = "search";
-  search.placeholder = "搜索文件名或子目录";
+  search.placeholder = "搜索备注名、文件名或子目录";
   search.setAttribute("aria-label",search.placeholder);
   const bar = el(dialog,"nav");
   const list = el(dialog,"section");
@@ -216,17 +298,25 @@ async function show(state, target, onChoose, fallback) {
     }
     list.replaceChildren();
     const query = search.value.trim().toLowerCase();
-    const results = visible(tab).filter(item => item.name.toLowerCase().includes(query));
+    const results = visible(tab).filter(item => item.name.toLowerCase().includes(query) ||
+      notes.get(item.name)?.name.toLowerCase().includes(query));
     if (!manage) results.sort((a,b) => Number(!!a.added)-Number(!!b.added));
     if (state.error || !results.length) el(list,"p",state.error || "没有匹配的文件");
     else for (const item of results) {
       const row = el(list,"article");
       const body = el(row,"div");
-      el(body,"b",item.name);
+      const note = notes.get(item.name);
+      el(body,"b",note?.name || item.name);
+      if (note?.name) el(body,"small",item.name);
+      const href = sourceUrl(note?.url);
+      if (href) sourceLink(body).href = href;
       const models = item.models.length === 5 && item.key === "G2" ? "SDXL" : item.models.join("、");
       const prefix = state.stage ? "" : item.key+" · "+models+" · ";
       const info = el(body,"small",item.reason || (prefix+item.total+" 组权重匹配"));
       info.title = item.models.join("、");
+      const edit = action(row,"备注",()=>editNote(item.name,render));
+      edit.className = "note";
+      edit.setAttribute("aria-label","备注 "+item.name);
       if (item.reason) row.className = "unavailable";
       else if (manage) fileSwitch(state,row,item);
       else if (item.added) el(row,"span","已加入 "+item.key);
@@ -312,15 +402,20 @@ async function scan() {
 
 app.registerExtension({
   name:"CharacterAtelier.MolotovLoras",
+  nodeCreated:bindNotes,
+  loadedGraphNode:bindNotes,
   beforeConfigureGraph(graph) {
     if (window.LiteGraph?.registered_node_types?.[powerLoader]) upgradeStageLoras(graph);
   },
   setup() {
     const style = el(document.head,"link");
     style.rel = "stylesheet";
-    style.href = new URL("./molotov_loras.css",import.meta.url).href;
+    style.href = new URL("./molotov_loras.css?rev=2",import.meta.url).href;
     setInterval(() => { if (!document.hidden) scan() },15000);
-    window.addEventListener("focus",scan);
+    window.addEventListener("focus",() => {
+      if (active()?._nodes?.some(node => node.type === powerLoader)) refreshNotes();
+      scan();
+    });
   },
   afterConfigureGraph:scan,
   refreshComboInNodes:scan
